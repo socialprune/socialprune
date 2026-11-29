@@ -1011,6 +1011,7 @@
   "desktop.token.no-row": "Keine passende Kommentarzeile wurde gefunden.",
   "desktop.token.window-full": "Der geprüfte Listenteil endete, bevor der Kommentar gefunden wurde.",
   "desktop.token.list-image-only": "Die geprüfte Liste zeigte Bildelemente ohne lesbaren Kommentartext. Der Kommentar bleibt zur manuellen Prüfung.",
+  "desktop.token.not-visible": "Deine gefilterte Kommentarliste zeigte an diesem Tag und am Tag davor und danach keine passende Zeile. Instagram zeigt diesen Kommentar nicht mehr, daher gilt er als erledigt.",
   "desktop.token.list-repeated": "Die gefilterte Liste zeigte dieselben Einträge wie zuvor, auch beim erneuten Lesen. Der Kommentar bleibt zur manuellen Prüfung.",
   "desktop.token.post-unavailable": "Der Beitrag war beim Ergänzen der Likes nicht verfügbar. Nur auf deine Auswahl erneut prüfen.",
   "desktop.token.comment-not-shown": "Der bestätigte Kommentar wurde beim Ergänzen der Likes nicht angezeigt. Nur auf deine Auswahl erneut prüfen.",

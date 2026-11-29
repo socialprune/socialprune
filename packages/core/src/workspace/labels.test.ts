@@ -596,7 +596,7 @@ test('batch permits one oversized item without truncation and requires an accoun
   } finally {
     await store.close();
   }
-  expect(createWorkspace().schemaVersion).toBe(13);
+  expect(createWorkspace().schemaVersion).toBe(14);
 });
 async function sourceFile(
   initial = withOwnCriteria(),

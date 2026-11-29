@@ -92,7 +92,7 @@ test('fill writer cannot change decision/outcome state; v4 portable backup prese
         yield* bytes;
       })(),
     );
-    expect(parsed.schemaVersion).toBe(13);
+    expect(parsed.schemaVersion).toBe(14);
     expect(parsed.originals).toEqual(value.originals);
     const target = createMemoryStore();
     try {

@@ -260,6 +260,7 @@ const tokenIds = [
   'desktop.token.window-full',
   'desktop.token.list-image-only',
   'desktop.token.list-repeated',
+  'desktop.token.not-visible',
   'desktop.token.post-unavailable',
   'desktop.token.comment-not-shown',
   'desktop.token.deferred-not-rendered',

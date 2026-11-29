@@ -53,10 +53,10 @@ test.each([1, 2, 3, 4])(
       const parsed = await readBackup(chunks());
       await restoreBackup(target, chunks());
       const current = await target.read(readWorkspace);
-      expect(current.schemaVersion).toBe(13);
+      expect(current.schemaVersion).toBe(14);
       expect(current.items).toEqual(parsed.items);
       const portable = await readBackup(createBackup(target).chunks);
-      expect(portable.schemaVersion).toBe(13);
+      expect(portable.schemaVersion).toBe(14);
       expect(portable.items).toEqual(parsed.items);
     } finally {
       await target.close();
@@ -159,8 +159,8 @@ test('C29 ownerless post evidence round trips v8 and refuses downgraded evidence
 });
 
 test('C29 model requires an owner check and permits only post evidence when the export has no owner', () => {
-  expect(WORKSPACE_SCHEMA_VERSION).toBe(13);
-  expect(createWorkspace().schemaVersion).toBe(13);
+  expect(WORKSPACE_SCHEMA_VERSION).toBe(14);
+  expect(createWorkspace().schemaVersion).toBe(14);
   const item = instagramContractItem();
   item.reference.ownerHandle = null;
   const record = {
@@ -175,13 +175,17 @@ test('C29 model requires an owner check and permits only post evidence when the 
     InstagramContextSchema.safeParse({ ...record, ownerCheck: undefined })
       .success,
   ).toBe(false);
-  expect(
-    InstagramContextSchema.safeParse({
-      ...record,
-      confirmedBy: 'list',
-      comment: { id: null, createdAt: null, expandClicks: 0 },
-    }).success,
-  ).toBe(false);
+  // Version 14 (B2.1, the maintainer's decision of 2026-11-24 13:44 local):
+  // an owner-less comment may also confirm through the comments list.
+  const listed = InstagramContextSchema.parse({
+    ...record,
+    confirmedBy: 'list',
+    comment: { id: null, createdAt: null, expandClicks: 0 },
+  });
+  expect(() => validateInstagramContextItem(listed, item)).not.toThrow();
+  expect(() =>
+    validateInstagramContextItem(listed, instagramContractItem()),
+  ).toThrow();
   expect(() =>
     validateInstagramContextItem(
       InstagramContextSchema.parse({ ...record, ownerCheck: 'matched-export' }),
@@ -262,7 +266,7 @@ test.each([5, 6, 7, 8, 9, 10])(
         try {
           if (stream) await restoreBackup(target, chunks());
           else await applyBackup(target, parsed);
-          expect((await target.read(readWorkspace)).schemaVersion).toBe(13);
+          expect((await target.read(readWorkspace)).schemaVersion).toBe(14);
           const again = await readBackup(createBackup(target).chunks);
           expect(again.instagramContext![0]).toHaveProperty(
             'ownerCheck',

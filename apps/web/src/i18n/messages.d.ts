@@ -465,6 +465,7 @@ declare global {
     'desktop.token.not-found': Record<never, never>;
     'desktop.token.not-listed': Record<never, never>;
     'desktop.token.not-shown': Record<never, never>;
+    'desktop.token.not-visible': Record<never, never>;
     'desktop.token.notice-error': Record<never, never>;
     'desktop.token.notice-text': Record<never, never>;
     'desktop.token.original-path': Record<never, never>;

@@ -5,6 +5,8 @@ import {
   validateInstagramContexts,
   migrateInstagramContext,
   replySetMarked,
+  ownerCheckWidened,
+  attemptVersion14,
 } from '../model/index.ts';
 import type { WorkspaceCounts, WorkspaceV2 } from '../model/index.ts';
 import { WorkspaceError } from './errors.ts';
@@ -115,6 +117,14 @@ export function validateWorkspace(input: unknown): WorkspaceV2 {
   const parsed = WorkspaceV2Schema.safeParse(candidate);
   if (!parsed.success) throw new WorkspaceError('INVALID_WORKSPACE');
   const workspace = parsed.data;
+  // B2/B1/B4.2: widened owner checks and the new attempt fields exist only
+  // from version 14.
+  if (
+    workspace.schemaVersion < 14 &&
+    (workspace.instagramContext?.some((record) => ownerCheckWidened(record)) ||
+      workspace.browserAttempts?.some((attempt) => attemptVersion14(attempt)))
+  )
+    throw new WorkspaceError('INVALID_WORKSPACE');
   // REPLY-SET-2: set markers and entry sources exist only from version 13.
   if (
     workspace.schemaVersion < 13 &&

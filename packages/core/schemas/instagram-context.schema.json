@@ -244,7 +244,7 @@
         "attemptId": { "type": "string", "minLength": 1, "maxLength": 512 },
         "ownerCheck": {
           "type": "string",
-          "enum": ["matched-export", "not-in-export"]
+          "enum": ["matched-export", "not-in-export", "account-differs"]
         },
         "confirmedBy": { "type": "string", "const": "post" },
         "comment": {
@@ -520,7 +520,7 @@
         "attemptId": { "type": "string", "minLength": 1, "maxLength": 512 },
         "ownerCheck": {
           "type": "string",
-          "enum": ["matched-export", "not-in-export"]
+          "enum": ["matched-export", "not-in-export", "account-differs"]
         },
         "confirmedBy": { "type": "string", "const": "list" },
         "comment": {

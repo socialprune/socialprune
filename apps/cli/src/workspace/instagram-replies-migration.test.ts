@@ -37,7 +37,7 @@ test('REPLY-SET-2 v12 to v13 copies first, changes no record, then keeps a marke
     const before = await readFile(path);
     const store = await SQLiteStore.open(path);
     try {
-      expect((await store.read(readWorkspace)).schemaVersion).toBe(13);
+      expect((await store.read(readWorkspace)).schemaVersion).toBe(14);
       expect(
         await store.read((tx) => tx.instagramContext.get(prior.itemId)),
       ).toEqual(prior);
@@ -304,7 +304,7 @@ BEGIN SELECT RAISE(ABORT,'write-once'); END;`;
       }
       const store = await SQLiteStore.open(path);
       try {
-        expect((await store.read(readWorkspace)).schemaVersion).toBe(13);
+        expect((await store.read(readWorkspace)).schemaVersion).toBe(14);
         expect(
           await store.read((tx) => tx.instagramContext.get(prior.itemId)),
         ).toEqual(prior);

@@ -855,9 +855,13 @@ test('journal producer codes and model action/state enums are all admitted, neve
     ...nodes(run, ts.isStringLiteral)
       .map((node) => node.text)
       .filter((value) =>
-        ['no-row', 'window-full', 'list-image-only', 'list-repeated'].includes(
-          value,
-        ),
+        [
+          'no-row',
+          'window-full',
+          'list-image-only',
+          'list-repeated',
+          'not-visible',
+        ].includes(value),
       ),
   );
   assertCovered(codes, RunJournalCodeSchema.options);

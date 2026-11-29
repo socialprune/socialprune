@@ -3,7 +3,7 @@
   "type": "object",
   "properties": {
     "format": { "type": "string", "const": "socialprune-workspace" },
-    "schemaVersion": { "type": "integer", "minimum": 2, "maximum": 13 },
+    "schemaVersion": { "type": "integer", "minimum": 2, "maximum": 14 },
     "id": { "type": "string", "minLength": 1 },
     "kind": { "type": "string", "enum": ["personal", "demo"] },
     "createdAt": {
@@ -1632,7 +1632,35 @@
             },
             "required": ["method", "path", "status", "shape"],
             "additionalProperties": false
-          }
+          },
+          "post": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string", "enum": ["p", "reel"] },
+              "code": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" }
+            },
+            "required": ["kind", "code"],
+            "additionalProperties": false
+          },
+          "listEvidence": {
+            "type": "object",
+            "properties": {
+              "readbackMatched": { "type": "boolean", "const": true },
+              "rows": {
+                "type": "object",
+                "properties": {
+                  "dayBefore": { "type": "number", "const": 0 },
+                  "day": { "type": "number", "const": 0 },
+                  "dayAfter": { "type": "number", "const": 0 }
+                },
+                "required": ["dayBefore", "day", "dayAfter"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["readbackMatched", "rows"],
+            "additionalProperties": false
+          },
+          "route": { "type": "string", "const": "list" }
         },
         "required": [
           "seq",
@@ -1902,7 +1930,7 @@
               },
               "ownerCheck": {
                 "type": "string",
-                "enum": ["matched-export", "not-in-export"]
+                "enum": ["matched-export", "not-in-export", "account-differs"]
               },
               "confirmedBy": { "type": "string", "const": "post" },
               "comment": {
@@ -2189,7 +2217,7 @@
               },
               "ownerCheck": {
                 "type": "string",
-                "enum": ["matched-export", "not-in-export"]
+                "enum": ["matched-export", "not-in-export", "account-differs"]
               },
               "confirmedBy": { "type": "string", "const": "list" },
               "comment": {

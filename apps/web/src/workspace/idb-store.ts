@@ -85,8 +85,9 @@ export class IndexedDBStore implements WorkspaceStore {
           db.createObjectStore('reviewPlans', { keyPath: 'actionId' });
         if (oldVersion < 5)
           db.createObjectStore('instagramContext', { keyPath: 'itemId' });
-        // 12 to 13 (REPLY-SET-2) changes no record; only the meta version moves.
-        if (oldVersion >= 1 && oldVersion < 13) {
+        // 12 to 13 (REPLY-SET-2) and 13 to 14 (B2/B1/B4.2, new optional
+        // record forms) change no record; only the meta version moves.
+        if (oldVersion >= 1 && oldVersion < 14) {
           void (async () => {
             if (oldVersion >= 2 && oldVersion < 4) {
               let cursor = await tx.objectStore('originals').openCursor();

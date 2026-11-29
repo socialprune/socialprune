@@ -238,6 +238,8 @@ export const RunJournalCodeSchema = z.enum([
   'list-image-only',
   // RETAIN-1: a filtered result repeated on a fresh read; stays manual.
   'list-repeated',
+  // B2.4: no row on the day or either neighbour day; counted as done.
+  'not-visible',
   'post-unavailable',
   'comment-not-shown',
   'deferred-not-rendered',

@@ -164,7 +164,7 @@ test.each([
       const next = { ...prior, replies: value };
       await store.write((tx) => tx.instagramContext.fillReplies(next));
       const doc = await readBackup(createBackup(store).chunks);
-      expect(doc.schemaVersion).toBe(13);
+      expect(doc.schemaVersion).toBe(14);
       expect(doc.instagramContext?.[0]?.replies).toEqual(value);
       const target = createMemoryStore();
       try {

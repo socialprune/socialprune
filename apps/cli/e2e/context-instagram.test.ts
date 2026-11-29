@@ -6721,7 +6721,7 @@ test.each(POST_NOTICE_FIXTURE.cases)(
       );
       try {
         expect(database.prepare('PRAGMA user_version').get()).toMatchObject({
-          user_version: 13,
+          user_version: 14,
         });
       } finally {
         database.close();

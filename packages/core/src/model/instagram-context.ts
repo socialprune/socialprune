@@ -89,6 +89,16 @@ export const InstagramRepliesSchema = z
     )
       fail('An incomplete set counts every declared reply.');
   });
+/** Version-14 record forms, which no earlier workspace or backup may carry. */
+export function ownerCheckWidened(record: {
+  confirmedBy: 'post' | 'list';
+  ownerCheck: string;
+}): boolean {
+  return (
+    record.ownerCheck === 'account-differs' ||
+    (record.confirmedBy === 'list' && record.ownerCheck === 'not-in-export')
+  );
+}
 /** Version-13 fields, which no earlier workspace or backup may carry. */
 export function replySetMarked(record: {
   replies?: z.infer<typeof InstagramRepliesSchema>;
@@ -155,15 +165,26 @@ const PostCommentSchema = z.strictObject({
   createdAt: UtcTimestampSchema,
   expandClicks: z.number().int().min(0).max(10),
 });
+/**
+ * Version 14 (B2, the maintainer's decision of 2026-11-24 13:44 local): a
+ * post whose account differs from the exported owner, as after a rename, is
+ * `account-differs` and confirms only on the post; a comment without an
+ * exported owner may also confirm through the comments list.
+ */
+export const OWNER_CHECKS = [
+  'matched-export',
+  'not-in-export',
+  'account-differs',
+] as const;
 export const InstagramContextSchema = z
   .discriminatedUnion('confirmedBy', [
     ContextFieldsSchema.extend({
-      ownerCheck: z.enum(['matched-export', 'not-in-export']),
+      ownerCheck: z.enum(OWNER_CHECKS),
       confirmedBy: z.literal('post'),
       comment: PostCommentSchema,
     }),
     ContextFieldsSchema.extend({
-      ownerCheck: z.enum(['matched-export', 'not-in-export']),
+      ownerCheck: z.enum(OWNER_CHECKS),
       confirmedBy: z.literal('list'),
       comment: z.strictObject({
         id: z.null(),
@@ -173,10 +194,10 @@ export const InstagramContextSchema = z
     }),
   ])
   .superRefine((value, ctx) => {
-    if (value.confirmedBy === 'list' && value.ownerCheck !== 'matched-export')
+    if (value.confirmedBy === 'list' && value.ownerCheck === 'account-differs')
       ctx.addIssue({
         code: 'custom',
-        message: 'List confirmation requires an exported owner.',
+        message: 'A differing post account confirms only on the post.',
       });
     if (value.confirmedBy === 'list' && value.likes !== undefined)
       ctx.addIssue({
@@ -327,8 +348,11 @@ export function validateInstagramContextItem(
       ? !item.reference.ownerHandle ||
         !owner(item.reference.ownerHandle) ||
         owner(item.reference.ownerHandle) !== owner(record.post.owner)
-      : record.confirmedBy !== 'post' ||
-        Boolean(owner(item.reference.ownerHandle ?? ''))) ||
+      : record.ownerCheck === 'account-differs'
+        ? record.confirmedBy !== 'post' ||
+          !owner(item.reference.ownerHandle ?? '') ||
+          owner(item.reference.ownerHandle ?? '') === owner(record.post.owner)
+        : Boolean(owner(item.reference.ownerHandle ?? ''))) ||
     (record.confirmedBy === 'post' &&
       record.comment.createdAt !== null &&
       Math.abs(

@@ -14,6 +14,8 @@ import {
   BrowserAttemptSchema,
   InstagramContextSchema,
   replySetMarked,
+  ownerCheckWidened,
+  attemptVersion14,
   migrateInstagramContext,
   validateInstagramContexts,
   WORKSPACE_SCHEMA_VERSION,
@@ -386,6 +388,8 @@ export async function restoreBackup(
             : InstagramContextSchema.parse(record.value);
       acceptUnique(name, value.itemId);
       instagramContext.push(value);
+      if (version < 14 && ownerCheckWidened(value))
+        throw new WorkspaceError('BACKUP_INVALID_SCHEMA');
       if (version < 13 && replySetMarked(value))
         throw new WorkspaceError('BACKUP_INVALID_SCHEMA');
       if (version < 12 && value.replies !== undefined)
@@ -424,6 +428,8 @@ export async function restoreBackup(
           (value as BrowserRun).warningKind !== undefined;
         browserRuns.push(value as BrowserRun);
       } else {
+        if ((version ?? 0) < 14 && attemptVersion14(value as BrowserAttempt))
+          throw new WorkspaceError('BACKUP_INVALID_SCHEMA');
         if (
           (version ?? 0) < 12 &&
           (value as BrowserAttempt).action === 'refresh-comment-replies'

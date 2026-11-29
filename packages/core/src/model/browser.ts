@@ -240,8 +240,56 @@ export const BrowserAttemptSchema = z
         shape: z.array(z.string()),
       })
       .optional(),
+    // Version 14, B4.2: the post the reading pass opened for a comment it
+    // could not confirm there (not-shown, several, text), kind and code only.
+    post: z
+      .strictObject({
+        kind: z.enum(['p', 'reel']),
+        code: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+      })
+      .optional(),
+    // Version 14, B2.4: closed evidence of a `not-visible` settlement.
+    listEvidence: z
+      .strictObject({
+        readbackMatched: z.literal(true),
+        rows: z.strictObject({
+          dayBefore: z.literal(0),
+          day: z.literal(0),
+          dayAfter: z.literal(0),
+        }),
+      })
+      .optional(),
+    // Version 14, B1: a deletion through the person's comments list.
+    route: z.literal('list').optional(),
   })
   .superRefine((attempt, ctx) => {
+    if (
+      attempt.post &&
+      !(
+        attempt.action === 'confirm-comment' &&
+        attempt.state === 'unconfirmed' &&
+        ['not-shown', 'several', 'text'].includes(attempt.code ?? '')
+      )
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message: 'An observed post belongs to an unconfirmed comment.',
+      });
+    if (
+      (attempt.listEvidence !== undefined) !==
+      (attempt.action === 'confirm-comment' &&
+        attempt.state === 'not-listed' &&
+        attempt.code === 'not-visible')
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message: 'A not-visible settlement carries exactly its evidence.',
+      });
+    if (attempt.route && attempt.action !== 'delete-comment')
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Only a comment deletion has a list route.',
+      });
     if (
       ['refresh-comment-likes', 'refresh-comment-replies'].includes(
         attempt.action,
@@ -276,7 +324,9 @@ export const BrowserAttemptSchema = z
           !['text', 'time', 'owner', 'several', 'not-shown'].includes(
             attempt.code ?? '',
           )) ||
-        (['list-image-only', 'list-repeated'].includes(attempt.code ?? '') &&
+        (['list-image-only', 'list-repeated', 'not-visible'].includes(
+          attempt.code ?? '',
+        ) &&
           attempt.state !== 'not-listed') ||
         (attempt.state === 'not-listed' &&
           ![
@@ -284,6 +334,7 @@ export const BrowserAttemptSchema = z
             'window-full',
             'list-image-only',
             'list-repeated',
+            'not-visible',
           ].includes(attempt.code ?? '')) ||
         (attempt.state === 'failed' && !attempt.code)
       )
@@ -313,6 +364,14 @@ export const BrowserAttemptSchema = z
         message: 'Instagram deletion attempts require comment-bound states.',
       });
   });
+/** Version-14 attempt fields, which no earlier workspace or backup may carry. */
+export function attemptVersion14(attempt: BrowserAttempt): boolean {
+  return (
+    attempt.post !== undefined ||
+    attempt.listEvidence !== undefined ||
+    attempt.route !== undefined
+  );
+}
 /**
  * CHECK-SKIP-1: a canary confirmation the page's own answer could not check.
  * It settles as failed with this code, writes no record, never counts as one

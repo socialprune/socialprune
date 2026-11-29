@@ -1,5 +1,6 @@
 import type { Item } from '@socialprune/core';
 import { listPage } from './pages.ts';
+import { LIST_DELETE_REQUEST } from '../../src/browser/instagram/list-delete.ts';
 
 /**
  * B1 (the maintainer's decision of 2026-11-24 13:44 local): a generated model
@@ -26,7 +27,7 @@ export const LIST_DELETE_CASES = [
 ] as const;
 export type ListDeleteCase = (typeof LIST_DELETE_CASES)[number];
 /** The generated delete operation the request guard may admit. */
-export const LIST_DELETE_PATH = '/api/v1/web/comments/bulk_delete/';
+export const LIST_DELETE_PATH = LIST_DELETE_REQUEST.path;
 
 const json = (value: unknown) =>
   JSON.stringify(value).replaceAll('<', '\\u003c');

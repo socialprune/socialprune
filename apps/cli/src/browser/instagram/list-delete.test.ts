@@ -3,8 +3,11 @@ import type { Item } from '@socialprune/core';
 import { instagramContractItem } from '@socialprune/core/workspace/store-contract';
 import {
   confirmationCount,
+  LIST_DELETE_CONTROLS,
+  LIST_DELETE_REQUEST,
   LIST_EDGE_MS,
   LIST_TWIN_MS,
+  listDeleteCapability,
   listDeleteBlock,
   listExportEdge,
   listDeleteReadBack,
@@ -12,6 +15,7 @@ import {
   listTwin,
   selectionAllowsDelete,
 } from './list-delete.ts';
+import { mutation } from './network.ts';
 
 const handle = 'synth_fern';
 const base = instagramContractItem();
@@ -125,6 +129,32 @@ test('B1.2 the selection and the confirmation must both name exactly one comment
   expect(confirmationCount('Delete 2 comments? You cannot undo')).toBe(2);
   expect(confirmationCount('1 Kommentar löschen?')).toBe(1);
   expect(confirmationCount('Generated dialog')).toBeNull();
+});
+test('B1.2 the list delete request passes once, only after arming', () => {
+  const capability = listDeleteCapability();
+  const request = { ...LIST_DELETE_REQUEST };
+  expect(capability.admit(request)).toBe('abort');
+  expect(
+    capability.admit({ method: 'GET', path: '/api/v1/generated/read/' }),
+  ).toBe('pass');
+  capability.arm();
+  expect(capability.admit({ method: 'post', path: request.path })).toBe(
+    'admit',
+  );
+  expect(capability.spent).toBe(true);
+  expect(capability.admit(request)).toBe('abort');
+  expect(() => capability.arm()).toThrow();
+  // Without the capability the reading guard's own rule stops this request.
+  expect(
+    mutation('POST', `https://www.instagram.com${LIST_DELETE_REQUEST.path}`),
+  ).toBe(true);
+  expect(LIST_DELETE_CONTROLS).toEqual([
+    'select',
+    'row-select',
+    'delete',
+    'confirm-delete',
+    'cancel',
+  ]);
 });
 test('B1.3 only the target gone and exactly one row fewer settles deleted', () => {
   const before = [row(), row('Generated other'), row('Generated third')];

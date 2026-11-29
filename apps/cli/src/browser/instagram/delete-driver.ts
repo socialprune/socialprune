@@ -154,8 +154,9 @@ export async function verifyInstagramComment(
     post.code !== saved.post.code ||
     post.ownerCount !== 1 ||
     !post.ownerMatchesProfile ||
-    ownerName(post.owner) !== ownerName(saved.post.owner) ||
-    ownerName(post.owner) !== ownerName(row.item.reference.ownerHandle ?? '')
+    // B3.1: the stored post account decides, as for deletion; for
+    // matched-export it equals the exported owner by record validation.
+    ownerName(post.owner) !== ownerName(saved.post.owner)
   )
     throw new CliError('INSTAGRAM_SHAPE_CHANGED');
   const matchingId = post.comments.filter((c) => c.id === saved.comment.id);

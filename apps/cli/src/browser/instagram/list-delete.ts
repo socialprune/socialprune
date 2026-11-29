@@ -145,5 +145,51 @@ export const LIST_DELETE_CONTROLS = [
   'row-select',
   'delete',
   'confirm-delete',
+  // B1.2: "else cancel and stop"; Cancel only closes the confirmation.
+  'cancel',
 ] as const;
 export type ListDeleteControl = (typeof LIST_DELETE_CONTROLS)[number];
+
+/**
+ * B1.2: the one request a list deletion may let through. This is the
+ * generated fake's model of Instagram's list delete operation; the real
+ * operation, its fields and its answer are unmeasured, so a real run needs a
+ * watched canary that confirms them before this constant is trusted.
+ */
+export const LIST_DELETE_REQUEST = {
+  method: 'POST',
+  // A `delete` path segment, so the reading guard's existing rule aborts it
+  // unless this capability admits it.
+  path: '/api/v1/web/comments/bulk/delete/',
+} as const;
+export type ListDeleteAdmission = 'admit' | 'abort' | 'pass';
+/**
+ * B1.2: a single-use capability. Before it is armed every request to the
+ * delete operation aborts; once armed exactly one passes and the capability
+ * is spent. Other requests are left to the reading guard (`pass`), which
+ * already aborts every state-changing one.
+ */
+export function listDeleteCapability() {
+  let armed = false,
+    spent = false;
+  return {
+    arm() {
+      if (spent) throw new Error('A list deletion capability is single-use.');
+      armed = true;
+    },
+    get spent() {
+      return spent;
+    },
+    admit(request: { method: string; path: string }): ListDeleteAdmission {
+      if (
+        request.method.toUpperCase() !== LIST_DELETE_REQUEST.method ||
+        request.path !== LIST_DELETE_REQUEST.path
+      )
+        return 'pass';
+      if (!armed || spent) return 'abort';
+      armed = false;
+      spent = true;
+      return 'admit';
+    },
+  };
+}

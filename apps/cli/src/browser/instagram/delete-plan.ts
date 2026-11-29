@@ -9,17 +9,38 @@ import type { PlannedEntry } from '../../workspace/browser-journal.ts';
 import { CliError } from '../../cli/errors.ts';
 import { dateInZone } from '../pace.ts';
 import { instagramHandle, normalize, ownerName } from './plan.ts';
+import { LIST_DELETE_MANUAL, listDeleteBlock } from './list-delete.ts';
+import type { ListDeleteManual } from './list-delete.ts';
 
 export type InstagramDeleteRow = PlannedEntry & {
   action: 'delete-comment';
   context: InstagramContext & { confirmedBy: 'post' };
 };
+/** B1: a list-confirmed comment, deleted through the comments list. */
+export type InstagramListDeleteRow = PlannedEntry & {
+  action: 'delete-comment';
+  context: InstagramContext & { confirmedBy: 'list' };
+};
+/**
+ * B3.1: closed eligibility classes of every marked Instagram comment; counts
+ * only, no content.
+ */
+export interface InstagramEligibility {
+  post: { matchedExport: number; notInExport: number; accountDiffers: number };
+  list: number;
+  listManual: Record<ListDeleteManual, number>;
+  /** B1.6: list deletions whose likes and replies cannot be read on the post. */
+  listArchiveNotReadable: number;
+}
 export interface InstagramDeletePlan {
   accountKey: string;
   handle: string;
   timeZone: string;
   day: string;
   rows: InstagramDeleteRow[];
+  /** B1: planned list deletions; outside the post rows and their hash rows. */
+  listRows: InstagramListDeleteRow[];
+  eligibility: InstagramEligibility;
   hash: string;
   canary: boolean;
   archiveMissing: { likes: number; replies: number; both: number };
@@ -144,7 +165,16 @@ export async function planInstagramDeletion(
       unresolved: 0,
     };
     const rows: InstagramDeleteRow[] = [],
+      listRows: InstagramListDeleteRow[] = [],
       items: Item[] = [];
+    const eligibility: InstagramEligibility = {
+      post: { matchedExport: 0, notInExport: 0, accountDiffers: 0 },
+      list: 0,
+      listManual: Object.fromEntries(
+        LIST_DELETE_MANUAL.map((cause) => [cause, 0]),
+      ) as Record<ListDeleteManual, number>,
+      listArchiveNotReadable: 0,
+    };
     const archiveMissing = { likes: 0, replies: 0, both: 0 };
     let archiveCapped = 0;
     for await (const stored of tx.items.iterate())
@@ -170,20 +200,42 @@ export async function planInstagramDeletion(
         manual.noContext++;
         continue;
       }
-      if (context.confirmedBy !== 'post') {
-        manual.list++;
-        continue;
-      }
-      if (context.ownerCheck !== 'matched-export') {
-        manual.noOwner++;
-        continue;
-      }
       try {
         validateInstagramContextItem(context, item);
       } catch {
         manual.identity++;
         continue;
       }
+      const own = attempts.filter(
+        (a) => a.itemId === item.id && a.action !== 'confirm-comment',
+      );
+      const unresolved = own.some(
+        (a) =>
+          ['sending', 'ambiguous'].includes(a.state) &&
+          !own.some((b) => b.settles === a.attemptId),
+      );
+      // B1 and B3.1 (2026-11-24 13:44 local): a list confirmation deletes
+      // through the comments list, guarded against a wrong comment.
+      if (context.confirmedBy === 'list') {
+        manual.list++;
+        const block = unresolved ? 'unresolved' : listDeleteBlock(item, items);
+        if (block) {
+          eligibility.listManual[block]++;
+          continue;
+        }
+        eligibility.list++;
+        eligibility.listArchiveNotReadable++;
+        listRows.push({
+          item,
+          decision,
+          context: context,
+          action: 'delete-comment',
+        });
+        continue;
+      }
+      // B3.1: noOwner no longer holds a comment back; it stays 0 for readers
+      // of the version-13 dry-run shape. `manual.list` counts list
+      // confirmations, which B1 now plans in listRows.
       if (
         !normalize(item.text) ||
         context.post.ownerCount !== 1 ||
@@ -202,16 +254,7 @@ export async function planInstagramDeletion(
         manual.identity++;
         continue;
       }
-      const own = attempts.filter(
-        (a) => a.itemId === item.id && a.action !== 'confirm-comment',
-      );
-      if (
-        own.some(
-          (a) =>
-            ['sending', 'ambiguous'].includes(a.state) &&
-            !own.some((b) => b.settles === a.attemptId),
-        )
-      ) {
+      if (unresolved) {
         manual.unresolved++;
         continue;
       }
@@ -221,13 +264,25 @@ export async function planInstagramDeletion(
         continue;
       }
       if (context.replies!.capped) archiveCapped++;
-      rows.push({ item, decision, context, action: 'delete-comment' });
+      eligibility.post[
+        context.ownerCheck === 'matched-export'
+          ? 'matchedExport'
+          : context.ownerCheck === 'not-in-export'
+            ? 'notInExport'
+            : 'accountDiffers'
+      ]++;
+      rows.push({
+        item,
+        decision,
+        context: context,
+        action: 'delete-comment',
+      });
     }
-    rows.sort(
-      (a, b) =>
-        a.item.createdAt.localeCompare(b.item.createdAt) ||
-        a.item.id.localeCompare(b.item.id),
-    );
+    const order = (a: { item: Item }, b: { item: Item }) =>
+      a.item.createdAt.localeCompare(b.item.createdAt) ||
+      a.item.id.localeCompare(b.item.id);
+    rows.sort(order);
+    listRows.sort(order);
     const day = dateInZone(now, timeZone);
     const hash = createHash('sha256')
       .update(
@@ -252,6 +307,8 @@ export async function planInstagramDeletion(
       timeZone,
       day,
       rows,
+      listRows,
+      eligibility,
       hash,
       canary,
       manual,
@@ -267,6 +324,9 @@ export function instagramDeleteSummary(
   return {
     dryRun: true,
     planned: plan.rows.length,
+    // B3.1: counts by closed eligibility class; list deletions are counted
+    // here and run only through B1's list mode, which is not yet armed.
+    eligibility: plan.eligibility,
     manual: plan.manual,
     archiveMissing: plan.archiveMissing,
     archiveCapped: plan.archiveCapped,

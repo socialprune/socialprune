@@ -862,11 +862,7 @@ export async function verificationRows(
   return store.read(async (tx) => {
     const rows: { row: InstagramDeleteRow; pending?: BrowserAttempt }[] = [];
     for await (const context of tx.instagramContext.iterate()) {
-      if (
-        context.accountKey !== account ||
-        context.confirmedBy !== 'post' ||
-        context.ownerCheck !== 'matched-export'
-      )
+      if (context.accountKey !== account || context.confirmedBy !== 'post')
         continue;
       const stored = await tx.items.get(context.itemId);
       if (!stored) continue;

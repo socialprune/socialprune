@@ -60,16 +60,18 @@ export async function instagramDeleteIdentity(
   const saved = row.context,
     post = await readPost(page, origin, saved.comment.id);
   const confirmed = confirmComment(post, row.item, handle);
+  // B3.1 (the maintainer's decision of 2026-11-24 13:44 local): every owner
+  // check deletes on the post; the post must still be the saved one, its
+  // account the saved account, and the owner class unchanged.
   if (
     saved.confirmedBy !== 'post' ||
-    saved.ownerCheck !== 'matched-export' ||
     post.kind !== saved.post.kind ||
     post.code !== saved.post.code ||
     post.ownerCount !== 1 ||
     !post.ownerMatchesProfile ||
     ownerName(post.owner) !== ownerName(saved.post.owner) ||
-    ownerName(post.owner) !== ownerName(row.item.reference.ownerHandle ?? '') ||
     confirmed.state !== 'confirmed' ||
+    confirmed.ownerCheck !== saved.ownerCheck ||
     confirmed.comment.id !== saved.comment.id ||
     confirmed.comment.createdAt !== saved.comment.createdAt
   )

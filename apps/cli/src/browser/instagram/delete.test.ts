@@ -424,7 +424,12 @@ test.each(['en', 'de'] as const)(
     }
   },
 );
-test('D10 list confirmations and owner-not-in-export never enter a deletion plan', async () => {
+// Superseded by B1/B3.1, the maintainer's decision of 2026-11-24 13:44 local
+// ("Sie sollten auch gelöscht werden, wenn der Beitrag halt nicht gefunden
+// worden ist"): list confirmations plan through the list route and an owner
+// missing from the export plans on the post. Former title: "D10 list
+// confirmations and owner-not-in-export never enter a deletion plan".
+test('B3.1 a list confirmation plans for list deletion and owner-not-in-export plans on the post', async () => {
   const workspace = await instagramDeleteFixture(2);
   workspace.instagramContext![0] = {
     ...workspace.instagramContext![0]!,
@@ -444,8 +449,21 @@ test('D10 list confirmations and owner-not-in-export never enter a deletion plan
       store,
       workspace.items[0]!.account.key,
     );
-    expect(plan.rows).toEqual([]);
-    expect(plan.manual).toMatchObject({ list: 1, noOwner: 1 });
+    expect(plan.rows.map((row) => row.item.id)).toEqual([
+      workspace.items[1]!.id,
+    ]);
+    expect(plan.listRows.map((row) => row.item.id)).toEqual([
+      workspace.items[0]!.id,
+    ]);
+    expect(plan.manual).toMatchObject({ list: 1, noOwner: 0 });
+    expect(plan.eligibility).toMatchObject({
+      post: { matchedExport: 0, notInExport: 1, accountDiffers: 0 },
+      list: 1,
+      listArchiveNotReadable: 1,
+    });
+    expect(JSON.stringify(plan.eligibility)).not.toContain(
+      workspace.items[0]!.text,
+    );
   } finally {
     await store.close();
     await rm(directory, { recursive: true, force: true });

@@ -12,7 +12,7 @@ type ClickListSummary = Omit<
   'entries' | 'offset' | 'requestId' | 'type'
 >;
 import { useT } from '../i18n/index.ts';
-import { platformLink } from '../review/model.ts';
+import { instagramPostLink, platformLink } from '../review/model.ts';
 import { saveTextDownload } from './download.ts';
 import { estimateMinutes, OutcomePace } from './pace.ts';
 import styles from './ClickList.module.css';
@@ -477,6 +477,21 @@ export function ClickList({
                         {t('review.openX')}
                       </a>
                     )}
+                    {platform === 'instagram' &&
+                      (instagramPostLink(entry.url) ? (
+                        <a
+                          data-open-platform
+                          href={instagramPostLink(entry.url)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {t('instagramContext.open')}
+                        </a>
+                      ) : (
+                        <p data-testid="instagram-find-by-day">
+                          {t('clicklist.instagramFindByDay')}
+                        </p>
+                      ))}
                     <button
                       disabled={busy || entry.outcome === 'deleted-by-user'}
                       onClick={() => {

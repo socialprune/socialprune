@@ -360,7 +360,9 @@ export const instagramAdapter: PlatformAdapter = {
     yield { type: 'meta', exportCreatedAt: null };
   },
   deletionHint(_item) {
-    // Grouping by day in the user's timezone belongs to the review UI.
+    // Grouping by day in the user's timezone belongs to the review UI. The
+    // export holds no address; a click-list link comes only from observed
+    // evidence (the stored context record), never from this hint (B4).
     return { action: 'delete-comment', url: null, group: null };
   },
 };

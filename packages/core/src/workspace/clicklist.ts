@@ -15,6 +15,7 @@ import { QueryEngine, DEFAULT_QUERY_SORT } from './query.ts';
 import type { QuerySort } from './protocol.ts';
 import type { WorkspaceStore } from './store.ts';
 import { dayKey, resolveTimeZone } from './time.ts';
+import { platformPostUrl } from './desktop-links.ts';
 
 export interface ClickListOpenOptions {
   listId: string;
@@ -68,6 +69,14 @@ export const CLICK_LIST_CSV_COLUMNS = [
   'outcome',
   'text',
 ] as const;
+/**
+ * B4: the post route of an observed Instagram context record, or null when it
+ * does not pass the closed post-route resolver (ADR-031 section 2). The
+ * resolver admits no comment permalink, so none is built here.
+ */
+export function observedPostUrl(kind: string, code: string): string | null {
+  return platformPostUrl(`https://www.instagram.com/${kind}/${code}/`);
+}
 const DAY_ORDER: QuerySort = [
   { by: 'createdAt', direction: 'desc' },
   { by: 'id', direction: 'asc' },
@@ -301,6 +310,16 @@ export class ClickListService {
             const adapter = this.adapters.get(item.platform);
             if (!adapter) throw new WorkspaceError('INVALID_REQUEST');
             const hint = adapter.deletionHint(item);
+            // B4: an Instagram export carries no address. A post link comes
+            // only from the observed context record, through the same closed
+            // post-route resolver the desktop link bridge uses.
+            const observed =
+              item.platform === 'instagram' && hint.url === null
+                ? await tx.instagramContext.get(item.id)
+                : undefined;
+            const url = observed
+              ? observedPostUrl(observed.post.kind, observed.post.code)
+              : hint.url;
             entries.push(
               ClickListEntrySchema.parse({
                 itemId: item.id,
@@ -309,7 +328,7 @@ export class ClickListService {
                 createdAt: item.createdAt,
                 outcome: state.outcome,
                 action: hint.action,
-                url: hint.url,
+                url,
                 day: dayKey(item.createdAt, list.timeZone),
                 text: item.text,
                 ownerHandle: item.reference.ownerHandle,

@@ -13,7 +13,7 @@ import type {
 import type { WorkspaceClient } from '../workspace/client.ts';
 import { useWorkspace, requestId } from '../social/workspace.ts';
 import { PostCard } from '../social/PostCard.tsx';
-import { platformLink } from '../review/model.ts';
+import { instagramPostLink, platformLink } from '../review/model.ts';
 import { useT } from '../i18n/index.ts';
 import styles from '../social/Social.module.css';
 
@@ -196,7 +196,11 @@ export function DeleteMode({
       setBusy(false);
     }
   }
-  const link = platform === 'x' && entry ? platformLink(entry.url) : null;
+  const link = !entry
+    ? null
+    : platform === 'x'
+      ? platformLink(entry.url)
+      : instagramPostLink(entry.url);
   const completed = list ? list.counts.deletedByYou + list.counts.skipped : 0;
   return (
     <section data-testid="delete-mode">
@@ -333,10 +337,17 @@ export function DeleteMode({
                   }}
                 >
                   <ExternalLink size={20} aria-hidden="true" />
-                  {t('review.openX')}
+                  {t(
+                    platform === 'x' ? 'review.openX' : 'instagramContext.open',
+                  )}
                   <kbd className={styles.key}>Enter</kbd>
                 </a>
               </div>
+            )}
+            {!link && platform === 'instagram' && entry && (
+              <p data-testid="instagram-find-by-day">
+                {t('clicklist.instagramFindByDay')}
+              </p>
             )}
             <div className={`${styles.decisions} ${styles.twoActions}`}>
               <button

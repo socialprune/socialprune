@@ -1,4 +1,5 @@
 import type { DecisionValue } from '@socialprune/core';
+import { platformPostUrl } from '@socialprune/core/workspace/desktop-links';
 
 export const decisionMessage = {
   keep: 'review.keep',
@@ -69,6 +70,12 @@ export function evidenceParts(
         match: evidence,
         after: text.slice(index + evidence.length),
       };
+}
+/** B4: the click list's observed Instagram post route, through the closed resolver. */
+export function instagramPostLink(value: string | null): string | null {
+  return value && /^https:\/\/www\.instagram\.com\//u.test(value)
+    ? platformPostUrl(value)
+    : null;
 }
 export function platformLink(value: string | null): string | null {
   if (!value) return null;

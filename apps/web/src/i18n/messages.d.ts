@@ -68,6 +68,7 @@ declare global {
     'clicklist.exportJson': Record<never, never>;
     'clicklist.hideEstimate': Record<never, never>;
     'clicklist.instagram': Record<never, never>;
+    'clicklist.instagramFindByDay': Record<never, never>;
     'clicklist.measured': { count: number; minutes: number; seconds: number };
     'clicklist.noticeInstagram': Record<never, never>;
     'clicklist.noticeX': Record<never, never>;

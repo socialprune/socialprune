@@ -452,6 +452,7 @@
   "clicklist.instagram": "Instagram click list",
   "clicklist.noticeX": "SocialPrune does nothing on X. These buttons open a post or record what you did. You click Delete or Undo repost on X yourself.",
   "clicklist.noticeInstagram": "SocialPrune does nothing on Instagram. You find and delete each comment yourself. The list only records your result.",
+  "clicklist.instagramFindByDay": "No link is known for this comment. In Instagram, open Your activity, then Comments, and filter by this day.",
   "clicklist.deletePost": "Delete post",
   "clicklist.undoRepost": "Undo repost",
   "clicklist.deleteComment": "Delete comment",

@@ -6,7 +6,12 @@ import type {
   ItemKind,
   WorkspaceV2,
 } from '../model/index.ts';
-import { contractWorkspace } from './store-contract.ts';
+import {
+  contractWorkspace,
+  instagramContractItem,
+  writeInstagramContextContract,
+} from './store-contract.ts';
+import { platformPostUrl } from './desktop-links.ts';
 import { createMemoryStore, MemoryStoreBacking } from './memory-store.ts';
 import type { WorkspaceStore } from './store.ts';
 import { QueryEngine } from './query.ts';
@@ -346,6 +351,65 @@ test.each([
   },
 );
 
+test('B4 an Instagram comment with an observed context record carries its post link; one without stays without', async () => {
+  const observed = instagramContractItem();
+  const unread = {
+    ...instagramContractItem(),
+    id: 'instagram:generated-unread',
+    createdAt: '2025-07-30T00:00:00.000Z',
+  };
+  const workspace = markedWorkspace([observed, unread]);
+  const store = createMemoryStore(new MemoryStoreBacking(workspace));
+  try {
+    await writeInstagramContextContract(store, observed);
+    const service = await clickList(store);
+    await service.open({
+      listId: 'b4',
+      accountKey: observed.account.key,
+      systemTimeZone: 'UTC',
+    });
+    const entries = (
+      await service.window({ listId: 'b4', offset: 0, limit: 200 })
+    ).entries;
+    expect(entries.map((entry) => [entry.itemId, entry.url])).toEqual([
+      [observed.id, 'https://www.instagram.com/p/Generated_Aa-1/'],
+      [unread.id, null],
+    ]);
+    for (const entry of entries)
+      if (entry.url) expect(platformPostUrl(entry.url)).toBe(entry.url);
+    const csv = new TextDecoder().decode(
+      await collect(service.export({ listId: 'b4', format: 'csv' })),
+    );
+    expect(csv).toContain(',https://www.instagram.com/p/Generated_Aa-1/,');
+    const json = JSON.parse(
+      new TextDecoder().decode(
+        await collect(service.export({ listId: 'b4', format: 'json' })),
+      ),
+    ) as { entries: { url: string | null }[] };
+    expect(json.entries.map((entry) => entry.url)).toEqual([
+      'https://www.instagram.com/p/Generated_Aa-1/',
+      null,
+    ]);
+  } finally {
+    await store.close();
+  }
+});
+test('B4 the observed link uses only the closed post-route resolver and never a comment permalink', async () => {
+  const { observedPostUrl } = await import('./clicklist.ts');
+  expect(observedPostUrl('p', 'Generated_Aa-1')).toBe(
+    'https://www.instagram.com/p/Generated_Aa-1/',
+  );
+  expect(observedPostUrl('reel', 'Generated_Bb-2')).toBe(
+    'https://www.instagram.com/reel/Generated_Bb-2/',
+  );
+  for (const [kind, code] of [
+    ['tv', 'Generated'],
+    ['p', 'Generated/c/123'],
+    ['p', 'a'.repeat(65)],
+    ['p', 'Generated?x=1'],
+  ] as const)
+    expect(observedPostUrl(kind, code)).toBeNull();
+});
 test('outcomes and undo from a second review service appear on the next list window with fresh counts', async () => {
   const workspace = markedWorkspace([item('x:1'), item('x:2'), item('x:3')]);
   const store = createMemoryStore(new MemoryStoreBacking(workspace));

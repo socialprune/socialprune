@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import {
   evidenceParts,
   evidenceSegments,
+  instagramPostLink,
   letterDecision,
   platformLink,
 } from './model.ts';
@@ -38,6 +39,22 @@ test('platform links reject executable and unrelated URLs', () => {
   expect(platformLink('https://x.com/invented/status/1')).toBe(
     'https://x.com/invented/status/1',
   );
+});
+test('B4 Instagram click-list links pass only the closed post-route resolver', () => {
+  expect(instagramPostLink('https://www.instagram.com/p/Generated_Aa-1/')).toBe(
+    'https://www.instagram.com/p/Generated_Aa-1/',
+  );
+  expect(instagramPostLink('https://www.instagram.com/reel/Generated/')).toBe(
+    'https://www.instagram.com/reel/Generated/',
+  );
+  for (const value of [
+    null,
+    'https://www.instagram.com/p/Generated/c/123/',
+    'https://www.instagram.com/generated/',
+    'https://x.com/invented/status/1',
+    ['javascript', 'alert(1)'].join(':'),
+  ])
+    expect(instagramPostLink(value)).toBeNull();
 });
 test('only verbatim evidence produces a text-node highlight', () => {
   expect(evidenceParts('Invented <script>word</script>', '<script>')).toEqual({

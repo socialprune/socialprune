@@ -222,6 +222,10 @@ export interface RowReadCounts {
   filteredProbe?: import('./report.ts').FilteredProbe;
   newestProbe?: import('./report.ts').NewestProbe;
   widenedProbes?: import('./report.ts').WidenedProbe[];
+  /** B2.3: count-only shapes of the read's text-less rows. */
+  textlessRows?: ReturnType<
+    typeof import('./matching.ts').textlessDiagnostic
+  > & { observationFailed: boolean };
 }
 export function accountMatches(
   expected: string,

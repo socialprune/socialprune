@@ -1646,18 +1646,26 @@
             "type": "object",
             "properties": {
               "readbackMatched": { "type": "boolean", "const": true },
+              "widenedDays": { "type": "number", "const": 1 },
               "rows": {
                 "type": "object",
                 "properties": {
-                  "dayBefore": { "type": "number", "const": 0 },
-                  "day": { "type": "number", "const": 0 },
-                  "dayAfter": { "type": "number", "const": 0 }
+                  "first": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "widened": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  }
                 },
-                "required": ["dayBefore", "day", "dayAfter"],
+                "required": ["first", "widened"],
                 "additionalProperties": false
               }
             },
-            "required": ["readbackMatched", "rows"],
+            "required": ["readbackMatched", "widenedDays", "rows"],
             "additionalProperties": false
           },
           "route": { "type": "string", "const": "list" }

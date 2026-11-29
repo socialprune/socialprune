@@ -1356,6 +1356,31 @@ export const ContextStepReportSchema = z
         outcome: z.enum(['candidates', 'list-repeated', 'other']),
       })
       .optional(),
+    // B2.3: count-only shapes of the read's text-less rows, never contents.
+    textlessRows: z
+      .strictObject({
+        rows: count,
+        classes: z.strictObject({
+          image: count,
+          'emoji-only': count,
+          'sticker-or-gif': count,
+          empty: count,
+          other: count,
+        }),
+        withTimeLabel: count,
+        withAltText: count,
+        images: count,
+        observationFailed: z.boolean(),
+      })
+      .optional(),
+    // B2.4: this no-row read is followed by one widened re-read.
+    noRowReread: z
+      .strictObject({
+        widenedDays: z.literal(1),
+        filterMatched: z.boolean(),
+        rows: count,
+      })
+      .optional(),
     listTimeout: ListTimeoutDiagnosticSchema.optional(),
     rowSignature: RowSignatureDiagnosticSchema.optional(),
     listRegions: ListRegionsSchema.optional(),

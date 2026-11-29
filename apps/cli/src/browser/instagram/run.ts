@@ -21,12 +21,7 @@ import {
 import type { ProfileSnapshot } from '../profile.ts';
 import { profileWarning, EXTENSION_NOTICE } from '../copy.ts';
 import { CONTEXT_STEPS, contextEnd, contextFailure } from './copy.ts';
-import {
-  planContext,
-  contextSummary,
-  canaryRows,
-  ownerName,
-} from './plan.ts';
+import { planContext, contextSummary, canaryRows, ownerName } from './plan.ts';
 import type { ContextPlan } from './plan.ts';
 import { validateContextOrder } from './order.ts';
 import type { ContextOrder } from './order.ts';
@@ -72,7 +67,13 @@ import {
 import type { ImageCounts } from './network.ts';
 import { imageClassifier } from './image-filter.ts';
 import { PostNotReady } from './post-open.ts';
-import { listConfirmation, observedPost } from './matching.ts';
+import {
+  listConfirmation,
+  NO_ROW_WIDEN_DAYS,
+  noRowDecision,
+  noRowNext,
+  observedPost,
+} from './matching.ts';
 import { PostReadShape } from './report.ts';
 import {
   HUMAN_STEP_EXTRA_MS,
@@ -992,6 +993,9 @@ export async function runContextWithDependencies(
         };
         let repeatedRead: RepeatedResult | null = null;
         let freshResult: RepeatedResult | null = null;
+        // B2.4: the first read of a no-row comment while its single widened
+        // re-read is pending; counts only.
+        let widenRead: { rows: number; filterMatched: boolean } | null = null;
         const settleFresh = (outcome: RepeatedResult['outcome']) => {
           if (!repeatedRead) return;
           repeatedRead.outcome = outcome;
@@ -1151,7 +1155,8 @@ export async function runContextWithDependencies(
               options.now().toISOString(),
               options.plan.timeZone,
             );
-            if (candidate === 0 && !reopening && !repeatedRead) commentsTried++;
+            if (candidate === 0 && !reopening && !repeatedRead && !widenRead)
+              commentsTried++;
             steps++;
             used++;
             batch++;
@@ -1237,6 +1242,7 @@ export async function runContextWithDependencies(
                     scrollLoads: 0,
                     full: false,
                     oldestWithinWeek: false,
+                    filterMatched: false,
                   };
                 try {
                   await navigateList(
@@ -1268,6 +1274,7 @@ export async function runContextWithDependencies(
                   scrollLoads: 0,
                   full: false,
                   oldestWithinWeek: false,
+                  filterMatched: false,
                 };
               }
               try {
@@ -1284,6 +1291,7 @@ export async function runContextWithDependencies(
                   answers.bodies,
                   options.order?.value.listDiagnostic,
                   options.plan.timeZone,
+                  widenRead ? NO_ROW_WIDEN_DAYS : 0,
                 );
                 listReady();
                 settleFresh(result.candidates.length ? 'candidates' : 'other');
@@ -1354,6 +1362,7 @@ export async function runContextWithDependencies(
                       full: false,
                       oldestWithinWeek: null,
                       manualReason: 'list-repeated' as const,
+                      filterMatched: false,
                     };
                   }
                   countImages(timeoutStep);
@@ -1465,6 +1474,7 @@ export async function runContextWithDependencies(
               afterDialogSameAsAfterApply:
                 rowCounts.afterDialogSameAsAfterApply,
               listWindow: rowCounts.windowDiagnostic,
+              textlessRows: rowCounts.textlessRows,
               rows: list.rowCount,
               emptySkipped: list.emptySkipped,
               handleOnlySkipped: rowCounts.handleOnlySkipped,
@@ -1517,19 +1527,69 @@ export async function runContextWithDependencies(
               : undefined;
             answerReport?.();
             profileNames.push(list.account);
+            // B2.4 (2026-11-24 13:44 local): a main run's no-row read gets one
+            // widened re-read as its own step, under the same pace and caps.
+            const noRow =
+              !list.manualReason && !list.full && list.candidates.length === 0;
+            if (
+              noRowNext({
+                noRow,
+                pending: widenRead !== null,
+                main:
+                  !options.plan.canary &&
+                  !options.plan.refreshLikes &&
+                  !options.plan.refreshReplies &&
+                  !diagnosticRun,
+                budgetLeft:
+                  used < pace.perDay &&
+                  steps < max &&
+                  dateInZone(options.now(), options.plan.timeZone) === day,
+              }) === 'reread'
+            ) {
+              widenRead = {
+                rows: list.rowCount,
+                filterMatched: list.filterMatched,
+              };
+              stepReport.result = 'no-row';
+              stepReport.noRowReread = {
+                widenedDays: NO_ROW_WIDEN_DAYS,
+                filterMatched: list.filterMatched,
+                rows: list.rowCount,
+              };
+              candidate--;
+              continue;
+            }
             if (list.manualReason || list.full || !list.candidates[candidate]) {
               stage = 'settlement';
+              const decision =
+                widenRead && noRow
+                  ? noRowDecision({
+                      first: {
+                        readbackMatched: widenRead.filterMatched,
+                        rows: widenRead.rows,
+                      },
+                      widened: {
+                        readbackMatched: list.filterMatched,
+                        rows: list.rowCount,
+                        candidates: 0,
+                      },
+                    })
+                  : null;
+              const notVisible =
+                decision?.kind === 'not-visible' ? decision : null;
+              const code = notVisible
+                ? ('not-visible' as const)
+                : (list.manualReason ?? (list.full ? 'window-full' : 'no-row'));
               await writer.settle({
                 attemptId,
                 state: 'not-listed',
-                code:
-                  list.manualReason ?? (list.full ? 'window-full' : 'no-row'),
+                code,
                 at: options.now().toISOString(),
+                ...(notVisible ? { listEvidence: notVisible.evidence } : {}),
               });
               pendingAttempt = undefined;
               settled = true;
-              stepReport.result =
-                list.manualReason ?? (list.full ? 'window-full' : 'no-row');
+              stepReport.result = code;
               if (list.manualReason === 'list-image-only')
                 report.rows.imageOnlySkipped++;
               else if (list.manualReason === 'list-repeated')

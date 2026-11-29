@@ -59,6 +59,12 @@ import { listNavigation } from './list-navigation.ts';
 import { windowFacts } from './list-window.ts';
 import { listRowDiagnostic } from './list-diagnostic.ts';
 import {
+  textlessDiagnostic,
+  textlessShapes,
+  widenedDates,
+} from './matching.ts';
+import type { ListRowRead } from './matching.ts';
+import {
   listProbeReader,
   boundedProbe,
   probeView,
@@ -145,6 +151,41 @@ export async function waitPage(
     await sleep(Math.min(100, Math.max(0, deadline - performance.now())));
   }
 }
+/** B2.4: a filter that read back as chosen and was applied. */
+export function filterReadBack(filter: {
+  applied: boolean;
+  readbackObserved: boolean;
+  startMatches: boolean;
+  endMatches: boolean;
+}): boolean {
+  return (
+    filter.applied &&
+    filter.readbackObserved &&
+    filter.startMatches &&
+    filter.endMatches
+  );
+}
+/**
+ * B2.3: each list row's text, image count, alt-text presence and time
+ * element through locators only, at most 50 rows; never a page script.
+ */
+export async function readListRowShapes(page: Page): Promise<ListRowRead[]> {
+  // The same row containers the reading pass reads and counts as empty.
+  const entries = rows(page);
+  const count = Math.min(await entries.count(), 50),
+    texts = (await entries.allInnerTexts()).slice(0, count),
+    shapes: ListRowRead[] = [];
+  for (let index = 0; index < count; index++) {
+    const entry = entries.nth(index);
+    shapes.push({
+      text: texts[index] ?? '',
+      images: await entry.locator('img').count(),
+      hasAltText: (await entry.locator('img[alt]:not([alt=""])').count()) > 0,
+      hasTimeElement: (await entry.locator('time').count()) > 0,
+    });
+  }
+  return shapes;
+}
 export async function filterList(
   page: Page,
   at: string,
@@ -156,6 +197,8 @@ export async function filterList(
     sortBefore?(): Promise<void>;
     sortAfter?(): Promise<void>;
   },
+  /** B2.4: extra calendar days on each side of the reading window. */
+  widen = 0,
 ): Promise<void> {
   await clickAllowed(page, { kind: 'named', name: 'Sort & filter' }, guard);
   await evidence?.sortBefore?.();
@@ -168,7 +211,7 @@ export async function filterList(
   } finally {
     await evidence?.sortAfter?.();
   }
-  const dates = utcWindow(at);
+  const dates = widenedDates(utcWindow(at), widen);
   await chooseFilterDate(page, 'start', dates[0], guard);
   await chooseFilterDate(page, 'end', dates[1], guard);
   if (evidence) {
@@ -345,6 +388,8 @@ export async function loadList(
   diagnosticBodies: readonly unknown[] = [],
   diagnose = false,
   diagnosticTimeZone = 'UTC',
+  /** B2.4: one widened re-read after `no-row`; 0 keeps today's window. */
+  widen = 0,
 ) {
   const filter = {
     applied: false,
@@ -424,40 +469,49 @@ export async function loadList(
       );
       rowCounts.unfilteredOldestSortApplied = false;
     }
-    await filterList(page, item.createdAt, guard, {
-      async sortBefore() {
-        if (!rowCounts.oldestSortStructure) {
-          const before = await sortControlStructure(
+    await filterList(
+      page,
+      item.createdAt,
+      guard,
+      {
+        async sortBefore() {
+          if (!rowCounts.oldestSortStructure) {
+            const before = await sortControlStructure(
+              page,
+              'Oldest to newest',
+              guard,
+            );
+            rowCounts.oldestSortStructure = { before, after: before };
+          }
+        },
+        async sortAfter() {
+          if (
+            rowCounts.oldestSortStructure?.after ===
+            rowCounts.oldestSortStructure?.before
+          )
+            rowCounts.oldestSortStructure!.after = await sortControlStructure(
+              page,
+              'Oldest to newest',
+              guard,
+            );
+        },
+        readback(value) {
+          Object.assign(filter, value);
+        },
+        async beforeApply() {
+          await freshness.beforeApply(
             page,
-            'Oldest to newest',
-            guard,
+            widenedDates(utcWindow(item.createdAt), widen),
           );
-          rowCounts.oldestSortStructure = { before, after: before };
-        }
+          dom = await observeListDomChanges(page);
+        },
+        applied() {
+          filter.applied = true;
+          dom?.applied();
+        },
       },
-      async sortAfter() {
-        if (
-          rowCounts.oldestSortStructure?.after ===
-          rowCounts.oldestSortStructure?.before
-        )
-          rowCounts.oldestSortStructure!.after = await sortControlStructure(
-            page,
-            'Oldest to newest',
-            guard,
-          );
-      },
-      readback(value) {
-        Object.assign(filter, value);
-      },
-      async beforeApply() {
-        await freshness.beforeApply(page, utcWindow(item.createdAt));
-        dom = await observeListDomChanges(page);
-      },
-      applied() {
-        filter.applied = true;
-        dom?.applied();
-      },
-    });
+      widen,
+    );
     const filteredDeadline = performance.now() + deps.responseMs;
     if (diagnose) {
       rowCounts.initialDiagnostic = await listRowDiagnostic(
@@ -538,6 +592,15 @@ export async function loadList(
     );
     rowCounts.rowSignature = await freshness.inspect(page);
     rowCounts.regions = await listRegions(page, item.text, item.createdAt);
+    // B2.3: count-only shapes of the read's text-less rows; no matching.
+    // A failed observation is recorded as such and never changes the read.
+    rowCounts.textlessRows = await readListRowShapes(page).then(
+      (shapes) => ({
+        ...textlessDiagnostic(textlessShapes(shapes, expected)),
+        observationFailed: false,
+      }),
+      () => ({ ...textlessDiagnostic([]), observationFailed: true }),
+    );
     const candidates = entries.filter(
       (row) =>
         row.username.toLowerCase() === expected.toLowerCase() &&
@@ -574,6 +637,8 @@ export async function loadList(
       oldestWithinWeek,
       manualReason: undefined as
         'list-image-only' | 'list-repeated' | undefined,
+      /** B2.4: the filter read back as chosen and was applied. */
+      filterMatched: filterReadBack(filter),
     };
   } catch (error) {
     if (error instanceof ContextStop && error.token === 'list-timeout') {
@@ -672,6 +737,7 @@ export async function loadList(
             full: false,
             oldestWithinWeek,
             manualReason: 'list-image-only' as const,
+            filterMatched: filterReadBack(filter),
           };
       }
       await dom?.dispose();

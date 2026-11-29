@@ -5,11 +5,14 @@ import { confirmComment, postOwnerCheck } from './selectors.ts';
 import type { PostProjection } from './selectors.ts';
 import {
   listConfirmation,
+  NO_ROW_WIDEN_DAYS,
   noRowDecision,
+  noRowNext,
   observedPost,
   textlessClass,
   textlessDiagnostic,
-  widenedWindow,
+  textlessShapes,
+  widenedDates,
 } from './matching.ts';
 
 const handle = 'synth_fern';
@@ -142,37 +145,89 @@ test('B2.3 text-less rows are counted by closed class only', () => {
   });
   expect(JSON.stringify(summary)).not.toMatch(/Generated|🌿/u);
 });
-test('B2.4 only a matched read-back with no row on all three days settles not-visible', () => {
-  const rows = { dayBefore: 0, day: 0, dayAfter: 0 };
-  expect(noRowDecision({ readbackMatched: true, rows, candidates: 0 })).toEqual(
-    {
-      kind: 'not-visible',
-      evidence: { readbackMatched: true, rows },
-    },
-  );
-  expect(
-    noRowDecision({
+// Superseded on 2026-11-29 (parent review): the first B2.4 rule required no
+// row at all on three days, which a filtered list never reports, because an
+// empty filtered list ends as list-timeout. Former title: "B2.4 only a
+// matched read-back with no row on all three days settles not-visible".
+test('B2.4 a widened re-read without a candidate and both filters read back settles not-visible', () => {
+  const first = { readbackMatched: true, rows: 4 };
+  const widened = { readbackMatched: true, rows: 6, candidates: 0 };
+  expect(NO_ROW_WIDEN_DAYS).toBe(1);
+  expect(noRowDecision({ first, widened })).toEqual({
+    kind: 'not-visible',
+    evidence: {
       readbackMatched: true,
-      rows: { ...rows, dayAfter: 2 },
-      candidates: 1,
-    }),
+      widenedDays: 1,
+      rows: { first: 4, widened: 6 },
+    },
+  });
+  expect(
+    noRowDecision({ first, widened: { ...widened, candidates: 1 } }),
   ).toEqual({ kind: 'candidates' });
-  for (const read of [
-    null,
-    { readbackMatched: false, rows, candidates: 0 },
-    { readbackMatched: true, rows: null, candidates: 0 },
-    { readbackMatched: true, rows: { ...rows, dayBefore: 3 }, candidates: 0 },
+  for (const reads of [
+    { first, widened: null },
+    { first: { ...first, readbackMatched: false }, widened },
+    { first, widened: { ...widened, readbackMatched: false } },
+    { first: { ...first, rows: -1 }, widened },
+    { first, widened: { ...widened, rows: 1.5 } },
   ])
-    expect(noRowDecision(read)).toEqual({ kind: 'no-row' });
-  expect(widenedWindow('2026-03-01')).toEqual({
-    start: '2026-02-28',
-    end: '2026-03-02',
+    expect(noRowDecision(reads)).toEqual({ kind: 'no-row' });
+  expect(widenedDates(['2026-02-28', '2026-03-02'], 1)).toEqual([
+    '2026-02-27',
+    '2026-03-03',
+  ]);
+  expect(widenedDates(['2024-12-30', '2025-01-01'], 1)).toEqual([
+    '2024-12-29',
+    '2025-01-02',
+  ]);
+  expect(widenedDates(['2024-12-30', '2025-01-01'], 0)).toEqual([
+    '2024-12-30',
+    '2025-01-01',
+  ]);
+  expect(() => widenedDates(['generated', '2025-01-01'], 1)).toThrow();
+  expect(() => widenedDates(['2024-12-30', '2025-01-01'], -1)).toThrow();
+});
+test('B2.4 only a main run first no-row read with budget left starts the re-read', () => {
+  const start = { noRow: true, pending: false, main: true, budgetLeft: true };
+  expect(noRowNext(start)).toBe('reread');
+  for (const change of [
+    { noRow: false },
+    { pending: true },
+    { main: false },
+    { budgetLeft: false },
+  ])
+    expect(noRowNext({ ...start, ...change })).toBe('settle');
+});
+test('B2.3 only text-less rows of the person become shapes', () => {
+  const read = (text: string, images = 1, alt = false, time = false) => ({
+    text,
+    images,
+    hasAltText: alt,
+    hasTimeElement: time,
   });
-  expect(widenedWindow('2024-12-31')).toEqual({
-    start: '2024-12-30',
-    end: '2025-01-01',
-  });
-  expect(() => widenedWindow('generated')).toThrow();
+  expect(
+    textlessShapes(
+      [
+        read(''),
+        read('synth_fern\n2w', 0),
+        read('synth_fern\n🌿🔥\n1d', 0, false, true),
+        read('synth_fern\nGenerated words\n1d'),
+        read('generated_other\n🌿\n1d'),
+        read('', 0, true),
+      ],
+      'synth_fern',
+    ),
+  ).toEqual([
+    { rowClass: 'image', hasTimeLabel: false, hasAltText: false, images: 1 },
+    { rowClass: 'empty', hasTimeLabel: true, hasAltText: false, images: 0 },
+    {
+      rowClass: 'emoji-only',
+      hasTimeLabel: true,
+      hasAltText: false,
+      images: 0,
+    },
+    { rowClass: 'empty', hasTimeLabel: false, hasAltText: true, images: 0 },
+  ]);
 });
 test('B4.2 the opened post is kept only for not-shown, several and text', () => {
   const opened = { kind: 'p' as const, code: 'Generated_Aa-1' };

@@ -248,14 +248,16 @@ export const BrowserAttemptSchema = z
         code: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
       })
       .optional(),
-    // Version 14, B2.4: closed evidence of a `not-visible` settlement.
+    // Version 14, B2.4: closed evidence of a `not-visible` settlement: both
+    // filters read back as chosen, the second widened by one day on each
+    // side, and the row counts of each read; no candidate on either.
     listEvidence: z
       .strictObject({
         readbackMatched: z.literal(true),
+        widenedDays: z.literal(1),
         rows: z.strictObject({
-          dayBefore: z.literal(0),
-          day: z.literal(0),
-          dayAfter: z.literal(0),
+          first: z.number().int().nonnegative().max(10_000),
+          widened: z.number().int().nonnegative().max(10_000),
         }),
       })
       .optional(),

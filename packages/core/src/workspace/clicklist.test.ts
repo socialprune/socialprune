@@ -448,7 +448,8 @@ test('B4.2 and B2.4 a reading settlement gives an opened-post link or a not-visi
       code: 'not-visible',
       listEvidence: {
         readbackMatched: true,
-        rows: { dayBefore: 0, day: 0, dayAfter: 0 },
+        widenedDays: 1,
+        rows: { first: 2, widened: 3 },
       },
     },
   ];

@@ -102,7 +102,8 @@ test('B4.2 and B2.4 attempt fields belong only to their settlements', () => {
   ).toBe(false);
   const evidence = {
     readbackMatched: true,
-    rows: { dayBefore: 0, day: 0, dayAfter: 0 },
+    widenedDays: 1,
+    rows: { first: 3, widened: 5 },
   };
   const notVisible = {
     ...sending,
@@ -115,12 +116,16 @@ test('B4.2 and B2.4 attempt fields belong only to their settlements', () => {
     BrowserAttemptSchema.safeParse({ ...notVisible, listEvidence: undefined })
       .success,
   ).toBe(false);
-  expect(
-    BrowserAttemptSchema.safeParse({
-      ...notVisible,
-      listEvidence: { ...evidence, rows: { ...evidence.rows, day: 1 } },
-    }).success,
-  ).toBe(false);
+  for (const listEvidence of [
+    { ...evidence, rows: { ...evidence.rows, first: -1 } },
+    { ...evidence, rows: { ...evidence.rows, widened: 1.5 } },
+    { ...evidence, widenedDays: 2 },
+    { ...evidence, readbackMatched: false },
+    { readbackMatched: true, rows: { dayBefore: 0, day: 0, dayAfter: 0 } },
+  ])
+    expect(
+      BrowserAttemptSchema.safeParse({ ...notVisible, listEvidence }).success,
+    ).toBe(false);
   expect(
     BrowserAttemptSchema.safeParse({
       ...notVisible,

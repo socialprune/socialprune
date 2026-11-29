@@ -345,8 +345,18 @@ export function DeleteMode({
               </div>
             )}
             {!link && platform === 'instagram' && entry && (
-              <p data-testid="instagram-find-by-day">
-                {t('clicklist.instagramFindByDay')}
+              <p
+                data-testid={
+                  entry.platformState === 'not-visible'
+                    ? 'instagram-not-visible'
+                    : 'instagram-find-by-day'
+                }
+              >
+                {t(
+                  entry.platformState === 'not-visible'
+                    ? 'desktop.token.not-visible'
+                    : 'clicklist.instagramFindByDay',
+                )}
               </p>
             )}
             <div className={`${styles.decisions} ${styles.twoActions}`}>

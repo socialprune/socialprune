@@ -763,7 +763,10 @@ test.each(['owner', 'author', 'text', 'time', 'several'] as const)(
       createdAt: IG_FIXTURE.postAt,
       comments: [comment],
     } as PostProjection;
-    if (field === 'owner') post.owner = 'wrong-generated-owner';
+    // B2.2 (2026-11-24 13:44 local): a differing account alone is a rename
+    // and confirms as account-differs; the owner red check is now the
+    // structural one, owner links naming more than one account.
+    if (field === 'owner') post.ownerCount = 2;
     if (field === 'author') comment.username = IG_FIXTURE.other.username;
     if (field === 'text') comment.text = 'Wrong generated text';
     if (field === 'time')
@@ -846,8 +849,13 @@ test('author, full normalized text, 60 second time and first owner are independe
   expect(confirmComment(base, item, item.account.handle!).state).toBe(
     'confirmed',
   );
+  // B2.2: a differing account alone confirms as a rename.
+  expect(
+    confirmComment({ ...base, owner: 'different' }, item, item.account.handle!),
+  ).toMatchObject({ state: 'confirmed', ownerCheck: 'account-differs' });
   for (const [change, code] of [
-    [{ owner: 'different' }, 'owner'],
+    [{ ownerCount: 2 }, 'owner'],
+    [{ owner: 'different', comments: [] }, 'owner'],
     [
       {
         comments: [

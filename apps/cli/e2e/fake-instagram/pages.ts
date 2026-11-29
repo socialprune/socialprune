@@ -157,7 +157,7 @@ export function postPage(
     Date.parse(item.createdAt) + (variant === 'time' ? 120000 : 0),
   ).toISOString();
   const owner =
-    variant === 'owner'
+    variant === 'owner' || variant === 'renamed'
       ? IG_FIXTURE.other.username
       : (item.reference.ownerHandle ?? IG_FIXTURE.ownerWithoutExport);
   const profile = (name: string) =>
@@ -264,8 +264,15 @@ export function postPage(
       : variant === 'cut-caption'
         ? IG_FIXTURE.caption.slice(0, 24) + '...'
         : IG_FIXTURE.caption;
+  // B2.2: `renamed` is one consistent other account (a rename) and confirms
+  // as account-differs; `owner` keeps the first profile link on the exported
+  // owner, so its own links disagree and it still refuses as owner.
   const firstProfile =
-    variant === 'owner-first-profile' ? IG_FIXTURE.other.username : owner;
+    variant === 'owner-first-profile'
+      ? IG_FIXTURE.other.username
+      : variant === 'owner'
+        ? (item.reference.ownerHandle ?? IG_FIXTURE.ownerWithoutExport)
+        : owner;
   const ownLink = (name: string) =>
     `<a href="/${escape(name)}/${variant === 'reel-links' ? 'reel' : kind}/${variant === 'post-other-code' ? IG_FIXTURE.other.code : code}/">${variant === 'post-no-own-time' ? '1w' : `<time datetime="${IG_FIXTURE.postAt}">1w</time>`}</a>`;
   const extraOwnLink =
@@ -406,7 +413,7 @@ export function postAnswer(
     code,
     user: {
       username:
-        variant === 'different-owner' || different
+        variant === 'different-owner' || variant === 'renamed' || different
           ? IG_FIXTURE.other.username
           : (item.reference.ownerHandle ?? IG_FIXTURE.ownerWithoutExport),
     },

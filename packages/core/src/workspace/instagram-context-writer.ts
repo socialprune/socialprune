@@ -72,6 +72,7 @@ async function settlement(
   state: BrowserAttempt['state'],
   at: string,
   code: string | null,
+  extra: Pick<BrowserAttempt, 'post' | 'listEvidence'> = {},
 ): Promise<void> {
   if (Date.parse(at) < Date.parse(send.at))
     throw new Error('INVALID_CONTEXT_ATTEMPT');
@@ -84,6 +85,8 @@ async function settlement(
       state,
       at,
       code,
+      ...(extra.post ? { post: extra.post } : {}),
+      ...(extra.listEvidence ? { listEvidence: extra.listEvidence } : {}),
     }),
   );
 }
@@ -247,6 +250,10 @@ export class InstagramContextWriter {
     state: 'unconfirmed' | 'not-listed' | 'unavailable' | 'failed';
     at: string;
     code: string | null;
+    /** Version 14, B4.2: the post opened for an unconfirmed comment. */
+    post?: BrowserAttempt['post'];
+    /** Version 14, B2.4: the evidence of a `not-visible` settlement. */
+    listEvidence?: BrowserAttempt['listEvidence'];
   }): Promise<void> {
     if (
       !['unconfirmed', 'not-listed', 'unavailable', 'failed'].includes(
@@ -270,6 +277,7 @@ export class InstagramContextWriter {
         )
           ? (input.code ?? 'INTERRUPTED')
           : input.code,
+        { post: input.post, listEvidence: input.listEvidence },
       );
       await revision(tx, input.at);
     });

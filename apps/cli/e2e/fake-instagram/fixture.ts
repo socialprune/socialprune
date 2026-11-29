@@ -285,6 +285,8 @@ export type Variant =
   | 'post-decoy'
   | 'post-decoy-foreign'
   | 'owner-first-profile'
+  // B2.2: one consistent other post account, as after a rename.
+  | 'renamed'
   | 'same-owner-links'
   | 'reel-links'
   | 'not-shown'

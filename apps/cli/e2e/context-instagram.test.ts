@@ -468,6 +468,27 @@ test.each([
     }
   },
 );
+test('B2.2 a renamed post account with matching text, username and time confirms as account-differs', async () => {
+  const h = await filterHarness('renamed');
+  try {
+    await h.page.goto(`${h.fake.origin}/p/${IG_FIXTURE.code}/`);
+    const post = await readPost(h.page, h.fake.origin);
+    expect(post).toMatchObject({
+      ownerCount: 1,
+      ownerMatchesProfile: true,
+      owner: IG_FIXTURE.other.username,
+    });
+    expect(
+      confirmComment(
+        post,
+        h.fixture.items[0]!,
+        h.fixture.items[0]!.account.handle!,
+      ),
+    ).toMatchObject({ state: 'confirmed', ownerCheck: 'account-differs' });
+  } finally {
+    await h.close();
+  }
+});
 test.each([
   'block-two-texts',
   'block-no-text',
@@ -1982,7 +2003,7 @@ test.each([
   'several',
   'not-shown',
 ] as const)(
-  'C29 ownerless %s retains only three-check post evidence and never confirms through the list',
+  'C29/B2.1 ownerless %s keeps three-check post evidence and confirms not-shown through the list',
   async (variant) => {
     const h = await harness('success', 2);
     await fullRunReady(h);
@@ -1996,9 +2017,12 @@ test.each([
     await h.refresh();
     try {
       const result = await h.start('no-canary');
+      // B2.1 (2026-11-24 13:44 local): a post that does not show the
+      // comment now confirms its post through the one exact list row.
+      const listed = variant === 'other-author' || variant === 'not-shown';
       expect(result, h.notices.join('')).toMatchObject({
         endReason: 'done',
-        completed: variant === 'success' ? 1 : 0,
+        completed: variant === 'success' || listed ? 1 : 0,
       });
       const record = await h.store.read((tx) =>
         tx.instagramContext.get(h.fixture.items[0]!.id),
@@ -2013,6 +2037,13 @@ test.each([
             createdAt: h.fixture.items[0]!.createdAt,
           },
         });
+      else if (listed)
+        expect(record).toMatchObject({
+          confirmedBy: 'list',
+          ownerCheck: 'not-in-export',
+          post: { owner: IG_FIXTURE.ownerWithoutExport },
+          comment: { id: null, createdAt: null },
+        });
       else {
         expect(record).toBeUndefined();
         const attempts = await h.store.read((tx) =>
@@ -2020,12 +2051,7 @@ test.each([
         );
         expect(attempts.at(-1)).toMatchObject({
           state: 'unconfirmed',
-          code:
-            variant === 'other-author' || variant === 'not-shown'
-              ? 'not-shown'
-              : variant === 'edited'
-                ? 'text'
-                : variant,
+          code: variant === 'edited' ? 'text' : variant,
         });
       }
     } finally {

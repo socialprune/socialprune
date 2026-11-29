@@ -46,7 +46,8 @@
           },
           "text": { "type": ["string", "null"] },
           "ownerHandle": { "type": ["string", "null"] },
-          "via": { "type": "string", "enum": ["web-review", "local-review"] }
+          "via": { "type": "string", "enum": ["web-review", "local-review"] },
+          "platformState": { "type": "string", "const": "not-visible" }
         },
         "required": [
           "itemId",

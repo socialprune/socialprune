@@ -16,6 +16,7 @@ import type { QuerySort } from './protocol.ts';
 import type { WorkspaceStore } from './store.ts';
 import { dayKey, resolveTimeZone } from './time.ts';
 import { platformPostUrl } from './desktop-links.ts';
+import type { BrowserAttempt } from '../model/index.ts';
 
 export interface ClickListOpenOptions {
   listId: string;
@@ -296,6 +297,22 @@ export class ClickListService {
             input.limit,
           );
           const entries: ClickListEntry[] = [];
+          // B4.2 and B2.4: the latest reading settlement of each Instagram
+          // comment in this window, for an opened post or a not-visible end.
+          const reading = new Map<string, BrowserAttempt>();
+          const wanted = new Set(
+            projected.entries.map((state) => state.itemId),
+          );
+          if ([...wanted].some((id) => id.startsWith('instagram:')))
+            for await (const attempt of tx.browserAttempts.iterate())
+              if (
+                attempt.action === 'confirm-comment' &&
+                attempt.settles !== null &&
+                attempt.itemId &&
+                wanted.has(attempt.itemId) &&
+                attempt.seq > (reading.get(attempt.itemId)?.seq ?? 0)
+              )
+                reading.set(attempt.itemId, attempt);
           for (const state of projected.entries) {
             throwIfAborted(input.signal);
             const stored = await tx.items.get(state.itemId);
@@ -317,8 +334,11 @@ export class ClickListService {
               item.platform === 'instagram' && hint.url === null
                 ? await tx.instagramContext.get(item.id)
                 : undefined;
-            const url = observed
-              ? observedPostUrl(observed.post.kind, observed.post.code)
+            const settled =
+              item.platform === 'instagram' ? reading.get(item.id) : undefined;
+            const opened = observed?.post ?? settled?.post;
+            const url = opened
+              ? observedPostUrl(opened.kind, opened.code)
               : hint.url;
             entries.push(
               ClickListEntrySchema.parse({
@@ -333,6 +353,9 @@ export class ClickListService {
                 text: item.text,
                 ownerHandle: item.reference.ownerHandle,
                 via: state.via,
+                ...(settled?.code === 'not-visible'
+                  ? { platformState: 'not-visible' as const }
+                  : {}),
               }),
             );
           }

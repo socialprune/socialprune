@@ -26,7 +26,6 @@ import {
   contextSummary,
   canaryRows,
   ownerName,
-  normalize,
 } from './plan.ts';
 import type { ContextPlan } from './plan.ts';
 import { validateContextOrder } from './order.ts';
@@ -73,6 +72,7 @@ import {
 import type { ImageCounts } from './network.ts';
 import { imageClassifier } from './image-filter.ts';
 import { PostNotReady } from './post-open.ts';
+import { listConfirmation, observedPost } from './matching.ts';
 import { PostReadShape } from './report.ts';
 import {
   HUMAN_STEP_EXTRA_MS,
@@ -1964,19 +1964,16 @@ export async function runContextWithDependencies(
               stepReport.result = 'likes-refreshed';
               break;
             }
-            const fromList =
-              Boolean(ownerName(row.item.reference.ownerHandle ?? '')) &&
-              read.result.state === 'unconfirmed' &&
-              read.result.code === 'not-shown' &&
-              list.candidates.length === 1 &&
-              list.candidates[0]!.username.toLowerCase() ===
-                options.plan.handle.toLowerCase() &&
-              normalize(list.candidates[0]!.text) ===
-                normalize(row.item.text) &&
-              read.post.ownerCount === 1 &&
-              read.post.ownerMatchesProfile &&
-              ownerName(read.post.owner) ===
-                ownerName(row.item.reference.ownerHandle ?? '');
+            // IG-8, widened by B2.1 (2026-11-24 13:44 local): a comment
+            // without an exported owner may also confirm through the list.
+            const listOwnerCheck = listConfirmation({
+              result: read.result,
+              candidates: list.candidates,
+              handle: options.plan.handle,
+              item: row.item,
+              post: read.post,
+            });
+            const fromList = listOwnerCheck !== null;
             if (read.result.state !== 'confirmed' && !fromList) {
               lastUnconfirmed = read.result.code;
               stepReport.result = read.result.code;
@@ -1984,11 +1981,14 @@ export async function runContextWithDependencies(
               const code =
                 list.candidates.length > 3 ? 'several' : read.result.code;
               stage = 'settlement';
+              // B4.2: keep the opened post for the click-list link.
+              const opened = observedPost(code, read.post);
               await writer.settle({
                 attemptId,
                 state: 'unconfirmed',
                 code,
                 at: options.now().toISOString(),
+                ...(opened ? { post: opened } : {}),
               });
               pendingAttempt = undefined;
               settled = true;
@@ -2086,9 +2086,7 @@ export async function runContextWithDependencies(
               accountKey: options.plan.accountKey,
               ...(read.result.state === 'confirmed'
                 ? {
-                    ownerCheck: ownerName(row.item.reference.ownerHandle ?? '')
-                      ? ('matched-export' as const)
-                      : ('not-in-export' as const),
+                    ownerCheck: read.result.ownerCheck,
                     confirmedBy: 'post' as const,
                     comment: {
                       id: read.result.comment.id,
@@ -2097,7 +2095,7 @@ export async function runContextWithDependencies(
                     },
                   }
                 : {
-                    ownerCheck: 'matched-export' as const,
+                    ownerCheck: listOwnerCheck!,
                     confirmedBy: 'list' as const,
                     comment: {
                       id: null,

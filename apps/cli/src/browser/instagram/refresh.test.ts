@@ -12,6 +12,7 @@ test('F4 unavailable and absent comment are closed settled outcomes; identity ch
   const result = {
     state: 'confirmed' as const,
     comment: { ...context.comment, username: 'generated', text: 'Generated' },
+    ownerCheck: 'matched-export' as const,
   };
   expect(refreshOutcome({ opened: false, context })).toBe('post-unavailable');
   expect(

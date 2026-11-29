@@ -979,23 +979,41 @@ export async function scrollPostComments(
   }
 }
 export type ConfirmationResult =
-  | { state: 'confirmed'; comment: PostProjection['comments'][number] }
+  | {
+      state: 'confirmed';
+      comment: PostProjection['comments'][number];
+      /** B2.2: how the post's account compares with the export. */
+      ownerCheck: 'matched-export' | 'not-in-export' | 'account-differs';
+    }
   | {
       state: 'unconfirmed';
       code: 'owner' | 'time' | 'text' | 'several' | 'not-shown';
     };
+/**
+ * B2.2 (the maintainer's decision of 2026-11-24 13:44 local): the post's
+ * own owner links must still name one account that the first profile link
+ * names; that account is compared with the export only to classify it. A
+ * renamed account (`account-differs`) confirms like a missing owner, by text,
+ * username, time within 60 s and exactly one match.
+ */
+export function postOwnerCheck(
+  post: Pick<PostProjection, 'owner' | 'ownerCount' | 'ownerMatchesProfile'>,
+  item: Item,
+): 'matched-export' | 'not-in-export' | 'account-differs' | null {
+  if (post.ownerCount !== 1 || !post.ownerMatchesProfile) return null;
+  const exported = ownerName(item.reference.ownerHandle ?? '');
+  if (!exported) return 'not-in-export';
+  return ownerName(post.owner) === exported
+    ? 'matched-export'
+    : 'account-differs';
+}
 export function confirmComment(
   post: PostProjection,
   item: Item,
   handle: string,
 ): ConfirmationResult {
-  if (
-    post.ownerCount !== 1 ||
-    !post.ownerMatchesProfile ||
-    (Boolean(ownerName(item.reference.ownerHandle ?? '')) &&
-      ownerName(post.owner) !== ownerName(item.reference.ownerHandle ?? ''))
-  )
-    return { state: 'unconfirmed', code: 'owner' };
+  const ownerCheck = postOwnerCheck(post, item);
+  if (!ownerCheck) return { state: 'unconfirmed', code: 'owner' };
   const own = post.comments.filter(
     (comment) => ownerName(comment.username) === ownerName(handle),
   );
@@ -1005,22 +1023,28 @@ export function confirmComment(
       Math.abs(Date.parse(comment.createdAt) - Date.parse(item.createdAt)) <=
       60000,
   );
-  if (passed.length === 1) return { state: 'confirmed', comment: passed[0]! };
+  if (passed.length === 1)
+    return { state: 'confirmed', comment: passed[0]!, ownerCheck };
   return {
     state: 'unconfirmed',
+    // A differing account without a confirmed comment stays `owner`, as
+    // before; only the exact text, time and one-match evidence lifts it.
     code:
-      passed.length > 1
-        ? 'several'
-        : text.length
-          ? 'time'
-          : own.some(
-                (comment) =>
-                  Math.abs(
-                    Date.parse(comment.createdAt) - Date.parse(item.createdAt),
-                  ) <= 60000,
-              )
-            ? 'text'
-            : 'not-shown',
+      ownerCheck === 'account-differs'
+        ? 'owner'
+        : passed.length > 1
+          ? 'several'
+          : text.length
+            ? 'time'
+            : own.some(
+                  (comment) =>
+                    Math.abs(
+                      Date.parse(comment.createdAt) -
+                        Date.parse(item.createdAt),
+                    ) <= 60000,
+                )
+              ? 'text'
+              : 'not-shown',
   };
 }
 /**

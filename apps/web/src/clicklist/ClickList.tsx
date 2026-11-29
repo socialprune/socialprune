@@ -487,6 +487,10 @@ export function ClickList({
                         >
                           {t('instagramContext.open')}
                         </a>
+                      ) : entry.platformState === 'not-visible' ? (
+                        <p data-testid="instagram-not-visible">
+                          {t('desktop.token.not-visible')}
+                        </p>
                       ) : (
                         <p data-testid="instagram-find-by-day">
                           {t('clicklist.instagramFindByDay')}

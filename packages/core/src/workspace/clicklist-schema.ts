@@ -22,6 +22,11 @@ export const ClickListEntrySchema = z.strictObject({
   text: z.string().nullable(),
   ownerHandle: z.string().nullable(),
   via: z.enum(['web-review', 'local-review']),
+  /**
+   * B2.4: the reading pass found no row on the day or either neighbour day;
+   * Instagram no longer shows the comment, so it counts as done.
+   */
+  platformState: z.literal('not-visible').optional(),
 });
 export type ClickListEntry = z.infer<typeof ClickListEntrySchema>;
 export const ClickListSchema = z.strictObject({

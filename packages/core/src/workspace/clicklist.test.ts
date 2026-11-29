@@ -394,6 +394,89 @@ test('B4 an Instagram comment with an observed context record carries its post l
     await store.close();
   }
 });
+test('B4.2 and B2.4 a reading settlement gives an opened-post link or a not-visible state', async () => {
+  const opened = {
+    ...instagramContractItem(),
+    id: 'instagram:generated-opened',
+  };
+  const gone = {
+    ...instagramContractItem(),
+    id: 'instagram:generated-gone',
+    createdAt: '2025-07-30T00:00:00.000Z',
+  };
+  const workspace = markedWorkspace([opened, gone]);
+  const run = {
+    runId: 'generated-run',
+    platform: 'instagram' as const,
+    accountKey: opened.account.key,
+    mode: 'context' as const,
+    planHash: null,
+    startedAt: '2026-11-29T00:00:00.000Z',
+    endedAt: '2026-11-29T00:10:00.000Z',
+    endReason: 'done' as const,
+    bodyShapes: {},
+    profileReport: null,
+  };
+  const send = (n: number, itemId: string) => ({
+    seq: n,
+    attemptId: `generated-send-${n}`,
+    runId: run.runId,
+    itemId,
+    action: 'confirm-comment' as const,
+    state: 'sending' as const,
+    settles: null,
+    at: '2026-11-29T00:01:00.000Z',
+    code: null,
+  });
+  workspace.browserRuns = [run];
+  workspace.browserAttempts = [
+    send(1, opened.id),
+    {
+      ...send(2, opened.id),
+      attemptId: 'generated-settle-2',
+      state: 'unconfirmed',
+      settles: 'generated-send-1',
+      code: 'not-shown',
+      post: { kind: 'reel', code: 'Generated_Bb-2' },
+    },
+    send(3, gone.id),
+    {
+      ...send(4, gone.id),
+      attemptId: 'generated-settle-4',
+      state: 'not-listed',
+      settles: 'generated-send-3',
+      code: 'not-visible',
+      listEvidence: {
+        readbackMatched: true,
+        rows: { dayBefore: 0, day: 0, dayAfter: 0 },
+      },
+    },
+  ];
+  workspace.counts.browserRuns = 1;
+  workspace.counts.browserAttempts = 4;
+  const store = createMemoryStore(new MemoryStoreBacking(workspace));
+  try {
+    const service = await clickList(store);
+    await service.open({
+      listId: 'b42',
+      accountKey: opened.account.key,
+      systemTimeZone: 'UTC',
+    });
+    const entries = (
+      await service.window({ listId: 'b42', offset: 0, limit: 200 })
+    ).entries;
+    expect(entries).toMatchObject([
+      {
+        itemId: opened.id,
+        url: 'https://www.instagram.com/reel/Generated_Bb-2/',
+      },
+      { itemId: gone.id, url: null, platformState: 'not-visible' },
+    ]);
+    expect(entries[0]).not.toHaveProperty('platformState');
+  } finally {
+    await store.close();
+  }
+});
 test('B4 the observed link uses only the closed post-route resolver and never a comment permalink', async () => {
   const { observedPostUrl } = await import('./clicklist.ts');
   expect(observedPostUrl('p', 'Generated_Aa-1')).toBe(

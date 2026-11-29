@@ -1,4 +1,5 @@
 import type { Item } from '@socialprune/core';
+import { INSTAGRAM_LIST_DELETE_PATH } from '@socialprune/core';
 import { normalize, ownerName } from './plan.ts';
 
 /**
@@ -137,6 +138,19 @@ export function listDeleteReadBack(input: {
     : 'ambiguous';
 }
 /**
+ * B1.3: a list attempt settles deleted only when the one admitted request got
+ * an accepted answer and the re-read day lost exactly the target; anything
+ * else after the final click is ambiguous and stops the run.
+ */
+export function listDeleteSettlement(input: {
+  receiptAccepted: boolean;
+  outcome: 'deleted' | 'ambiguous';
+}): 'deleted' | 'ambiguous' {
+  return input.receiptAccepted && input.outcome === 'deleted'
+    ? 'deleted'
+    : 'ambiguous';
+}
+/**
  * B1.2: the only page controls a list deletion may press, by closed role.
  * The request guard admits only Instagram's comment delete operation.
  */
@@ -159,8 +173,8 @@ export type ListDeleteControl = (typeof LIST_DELETE_CONTROLS)[number];
 export const LIST_DELETE_REQUEST = {
   method: 'POST',
   // A `delete` path segment, so the reading guard's existing rule aborts it
-  // unless this capability admits it.
-  path: '/api/v1/web/comments/bulk/delete/',
+  // unless this capability admits it. Core validates receipts against it.
+  path: INSTAGRAM_LIST_DELETE_PATH,
 } as const;
 export type ListDeleteAdmission = 'admit' | 'abort' | 'pass';
 /**

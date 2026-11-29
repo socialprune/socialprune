@@ -5,6 +5,7 @@ import {
   BrowserAttemptSchema,
   WORKSPACE_SCHEMA_VERSION,
   uncheckedSettlement,
+  INSTAGRAM_LIST_DELETE_PATH,
 } from '@socialprune/core';
 import type {
   DecisionEvent,
@@ -111,6 +112,8 @@ export interface BrowserAttempt {
   at: string;
   code: string | null;
   receipt?: { method: string; path: string; status: number; shape: string[] };
+  /** Version 14, B1: a comment deletion through the person's comments list. */
+  route?: 'list';
 }
 export interface BrowserRequest {
   runId?: string;
@@ -780,9 +783,11 @@ export class BrowserOutcomeWriter {
       imported?.status === 'complete' &&
       item.item.platform ===
         (row.action === 'delete-comment' ? 'instagram' : 'x') &&
+      // B3.1 and B1 (2026-11-24 13:44 local): every post confirmation and a
+      // list confirmation may delete; the stored record must be unchanged.
       (row.action !== 'delete-comment' ||
-        (row.context?.confirmedBy === 'post' &&
-          row.context.ownerCheck === 'matched-export' &&
+        ((row.context?.confirmedBy === 'post' ||
+          row.context?.confirmedBy === 'list') &&
           JSON.stringify(await tx.instagramContext.get(row.item.id)) ===
             JSON.stringify(row.context))) &&
       item.item.account.key === row.item.account.key &&
@@ -853,7 +858,15 @@ export class BrowserOutcomeWriter {
       if (open) throw new CliError('RUN_STOPPED');
       const runtime = await tx.runtime.get();
       await tx.runtime.set({ revision: runtime.revision + 1 });
-      return this.append({ ...input, state: 'sending' });
+      return this.append({
+        ...input,
+        state: 'sending',
+        // B1: a list confirmation's sending record names its route.
+        ...(row.action === 'delete-comment' &&
+        row.context?.confirmedBy === 'list'
+          ? { route: 'list' as const }
+          : {}),
+      });
     });
   }
   async requireInstagramDecision(row: PlannedEntry): Promise<void> {
@@ -896,14 +909,42 @@ export class BrowserOutcomeWriter {
           !['delete-comment', 'verify'].includes(input.action)
         )
           throw new CliError('WORKSPACE_INVALID');
-        if (input.state === 'deleted') {
+        // B1: a list attempt's settlements keep the list route, and a post
+        // attempt's never carry it.
+        const settled = input.settles
+          ? decode<BrowserAttempt>(
+              this.db
+                .prepare('SELECT data FROM browser_attempts WHERE attempt_id=?')
+                .all(input.settles),
+            )[0]
+          : undefined;
+        if (
+          input.action === 'delete-comment' &&
+          settled &&
+          settled.route !== input.route
+        )
+          throw new CliError('WORKSPACE_INVALID');
+        if (input.state === 'deleted' && input.route === 'list') {
+          const record = await tx.instagramContext.get(input.itemId);
+          if (
+            run.mode !== 'delete' ||
+            run.endedAt !== null ||
+            input.action !== 'delete-comment' ||
+            record?.confirmedBy !== 'list' ||
+            !input.settles ||
+            input.receipt?.method !== 'POST' ||
+            input.receipt.status !== 200 ||
+            input.receipt.shape?.join(',') !== 'status' ||
+            input.receipt.path !== INSTAGRAM_LIST_DELETE_PATH
+          )
+            throw new CliError('WORKSPACE_INVALID');
+        } else if (input.state === 'deleted') {
           const record = await tx.instagramContext.get(input.itemId);
           if (
             run.mode !== 'delete' ||
             run.endedAt !== null ||
             input.action !== 'delete-comment' ||
             record?.confirmedBy !== 'post' ||
-            record.ownerCheck !== 'matched-export' ||
             !input.settles ||
             input.receipt?.method !== 'POST' ||
             input.receipt.status !== 200 ||

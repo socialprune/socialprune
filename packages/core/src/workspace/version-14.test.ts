@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest';
 import {
   BrowserAttemptSchema,
+  INSTAGRAM_LIST_DELETE_PATH,
   InstagramContextSchema,
   validateInstagramContextItem,
+  validateInstagramDeletionEvidence,
   WORKSPACE_SCHEMA_VERSION,
 } from '../model/index.ts';
 import {
@@ -229,4 +231,70 @@ test('B2 a version-13 workspace or backup may not carry version-14 forms; versio
   } finally {
     await store.close();
   }
+});
+test('B1 and B3.1 deletion evidence: list route with its receipt, every owner check on the post from version 14', () => {
+  const item = instagramContractItem();
+  const post = InstagramContextSchema.parse({
+    ...instagramContractRecord(item),
+    ownerCheck: 'not-in-export',
+  });
+  const list = InstagramContextSchema.parse({
+    ...instagramContractRecord(item),
+    confirmedBy: 'list',
+    comment: { id: null, createdAt: null, expandClicks: 0 },
+  });
+  const sendingList = {
+    seq: 1,
+    attemptId: 'generated-list-send',
+    runId: 'generated-run',
+    itemId: item.id,
+    action: 'delete-comment' as const,
+    state: 'sending' as const,
+    settles: null,
+    at: '2026-11-29T00:00:00.000Z',
+    code: null,
+    route: 'list' as const,
+  };
+  const deletedList = {
+    ...sendingList,
+    seq: 2,
+    attemptId: 'generated-list-deleted',
+    state: 'deleted' as const,
+    settles: sendingList.attemptId,
+    receipt: {
+      method: 'POST',
+      path: INSTAGRAM_LIST_DELETE_PATH,
+      status: 200,
+      shape: ['status'],
+    },
+  };
+  expect(() =>
+    validateInstagramDeletionEvidence([sendingList, deletedList], [list]),
+  ).not.toThrow();
+  for (const attempts of [
+    [{ ...sendingList, route: undefined }],
+    [
+      sendingList,
+      {
+        ...deletedList,
+        receipt: { ...deletedList.receipt, path: '/api/v1/generated/' },
+      },
+    ],
+  ])
+    expect(() => validateInstagramDeletionEvidence(attempts, [list])).toThrow();
+  // A list deletion is a version-14 form.
+  expect(() =>
+    validateInstagramDeletionEvidence([sendingList], [list], 13),
+  ).toThrow();
+  const sendingPost = { ...sendingList, route: undefined };
+  expect(() =>
+    validateInstagramDeletionEvidence([sendingPost], [post]),
+  ).not.toThrow();
+  expect(() =>
+    validateInstagramDeletionEvidence([sendingPost], [post], 13),
+  ).toThrow();
+  // A post confirmation never takes the list route.
+  expect(() =>
+    validateInstagramDeletionEvidence([sendingList], [post]),
+  ).toThrow();
 });

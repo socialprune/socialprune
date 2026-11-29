@@ -51,6 +51,16 @@ import {
 } from './delete-plan.ts';
 import type { InstagramDeletePlan, InstagramDeleteRow } from './delete-plan.ts';
 import { requireXWarningFileClear } from '../../workspace/x-warning-file.ts';
+import { instagramDeleteSelection } from './delete-plan.ts';
+import {
+  deleteFromList,
+  ListDeleteManualResult,
+} from './list-delete-driver.ts';
+import {
+  eitherPermission,
+  InstagramListDeletePermission,
+} from './list-delete-permission.ts';
+import { listDeleteSettlement } from './list-delete.ts';
 
 export interface InstagramDeleteOptions {
   store: SQLiteStore;
@@ -76,6 +86,8 @@ export interface InstagramDeleteDependencies extends ContextDependencies {
   uiConfirmed: typeof instagramDeleteUiConfirmed;
   verify: typeof verifyInstagramComment;
   expand: typeof expandInstagramDeleteComment;
+  /** B1: the list-mode driver; tests may inject it, production uses its own. */
+  listDelete?: typeof deleteFromList;
 }
 const production: InstagramDeleteDependencies = {
   ...productionContext,
@@ -190,7 +202,17 @@ export async function runInstagramDeletion(
     observedAfter: string | null = null,
     unverified = 0;
   const limits = new LimitSignals(),
-    permission = new InstagramDeletePermission();
+    permission = new InstagramDeletePermission(),
+    listPermission = new InstagramListDeletePermission();
+  // B1: what this run acts on, and the list comments it leaves manual.
+  const selection = instagramDeleteSelection(plan);
+  const listManual = { 'no-row': 0, 'several-rows': 0 };
+  // The start page lists the whole plan, post rows first, as before.
+  const shown = options.verify ? plan.rows : [...plan.rows, ...plan.listRows];
+  const watchedId =
+    !options.verify && selection.canary
+      ? (selection.steps[0]?.row.item.id ?? null)
+      : null;
   let asyncFailure: ContextStop | undefined;
   const warningWrites = new Set<Promise<void>>();
   const retainWarning = (
@@ -297,7 +319,9 @@ export async function runInstagramDeletion(
     code: string | null,
   ) => {
     if (!sending) return;
-    const receipt = permission.result();
+    const receipt = (
+      sending.route === 'list' ? listPermission : permission
+    ).result();
     await writer.settle(
       {
         attemptId: crypto.randomUUID(),
@@ -308,6 +332,8 @@ export async function runInstagramDeletion(
         settles: sending.attemptId,
         at: now().toISOString(),
         code,
+        // B1: a list attempt's settlement keeps its route.
+        ...(sending.route ? { route: sending.route } : {}),
         ...(receipt
           ? {
               receipt: {
@@ -334,16 +360,16 @@ export async function runInstagramDeletion(
         lang: options.lang,
         phase: 'start',
         expectedHandle: plan.handle,
-        planned: plan.rows.length,
-        marked: plan.rows.length,
+        planned: shown.length,
+        marked: shown.length,
         bulk: 0,
         estimateMs:
-          Math.max(0, plan.rows.length - 1) * 30000 +
-          Math.floor(Math.max(0, plan.rows.length - 1) / 10) * 900000,
+          Math.max(0, shown.length - 1) * 30000 +
+          Math.floor(Math.max(0, shown.length - 1) / 10) * 900000,
         list: options.list,
-        rows: plan.rows.slice(0, 20).map((r) => ({
+        rows: shown.slice(0, 20).map((r) => ({
           itemId: r.item.id,
-          watchedCanary: !options.verify && plan.canary && r === plan.rows[0],
+          watchedCanary: watchedId !== null && r.item.id === watchedId,
           date: r.item.createdAt,
           firstLine: r.item.text.split(/\r?\n/, 1)[0],
         })),
@@ -354,16 +380,22 @@ export async function runInstagramDeletion(
           EXTENSION_NOTICE[options.lang] +
           (options.lang === 'de'
             ? ` Öffnet gespeicherte Beiträge, prüft eigene Kommentare und öffnet nur deren Options-Menü und Delete. Schreibt Protokoll und gegebenenfalls socialprune-instagram-warning.json. 30 Sekunden Abstand, 15 Minuten nach zehn Versuchen, höchstens ${perDay} Versuche am Tag.`
-            : ` Opens stored posts, checks own comments and uses only their Options menu and Delete. Writes the journal and, on a warning, socialprune-instagram-warning.json. 30 seconds between starts, 15 minutes after ten attempts, at most ${perDay} attempts a day.`),
+            : ` Opens stored posts, checks own comments and uses only their Options menu and Delete. Writes the journal and, on a warning, socialprune-instagram-warning.json. 30 seconds between starts, 15 minutes after ten attempts, at most ${perDay} attempts a day.`) +
+          // B1: the list route's own controls, named before Start.
+          (selection.steps.some((step) => step.route === 'list')
+            ? options.lang === 'de'
+              ? ' Für Kommentare, die nur die Kommentarliste zeigte: filtert deine Kommentarliste nach dem Tag, wählt mit Auswählen genau diese eine Zeile und löscht sie mit Löschen; danach liest es den Tag noch einmal.'
+              : ' For comments only the comments list showed: filters your comments list to the day, selects exactly that one row with Select and deletes it with Delete; then reads the day again.'
+            : ''),
         completed: 0,
         result: options.verify
           ? options.lang === 'de'
             ? 'Nur nachsehen, keine Löschklicks.'
             : 'Read-only verification. No deletion clicks.'
-          : plan.canary
+          : watchedId !== null
             ? options.lang === 'de'
-              ? `Kommentar zum Zuschauen: ${plan.rows[0]?.item.id ?? ''}. Weiter bestätigt deine Kontrolle und beendet den Lauf. Es startet kein Hauptlauf.`
-              : `Watched comment: ${plan.rows[0]?.item.id ?? ''}. Continue ends this canary; it does not start a main run.`
+              ? `Kommentar zum Zuschauen: ${watchedId}${selection.canary === 'list' ? ' (über die Kommentarliste)' : ''}. Weiter bestätigt deine Kontrolle und beendet den Lauf. Es startet kein Hauptlauf.`
+              : `Watched comment: ${watchedId}${selection.canary === 'list' ? ' (through the comments list)' : ''}. Continue ends this canary; it does not start a main run.`
             : options.lang === 'de'
               ? 'Starte den angezeigten Löschplan.'
               : 'Start the displayed deletion plan.',
@@ -391,7 +423,7 @@ export async function runInstagramDeletion(
         wake();
       },
       (owned) => pages!.allowed(owned),
-      options.verify ? undefined : permission,
+      options.verify ? undefined : eitherPermission(permission, listPermission),
       true,
     );
     const status = await pages.startupPage();
@@ -515,8 +547,7 @@ export async function runInstagramDeletion(
             : `${unverified} comments remain unverified. Not visible is not deletion proof; unresolved attempts remain blocked.\n`,
         );
     } else {
-      const selected = plan.canary ? plan.rows.slice(0, 1) : plan.rows;
-      for (const row of selected) {
+      for (const step of selection.steps) {
         guard();
         await admit();
         if (dateInZone(now(), plan.timeZone) !== plan.day) {
@@ -547,82 +578,174 @@ export async function runInstagramDeletion(
           break;
         }
         if (
-          (await writer.check(row, run.runId, now().toISOString(), false))
+          (await writer.check(step.row, run.runId, now().toISOString(), false))
             ?.state === 'withdrawn'
         )
           throw new CliError('RUN_STOPPED');
         // Step boundary before the comment opens: no tab outside this run may
         // remain in its window.
         await pages.assertTabs();
-        await writer.pageOpen(run.runId, now().toISOString(), plan.timeZone);
-        await page.goto(
-          new URL(
-            `/${row.context.post.kind}/${row.context.post.code}/c/${row.context.comment.id}/`,
-            deps.origin,
-          ).href,
-          { waitUntil: 'domcontentloaded', timeout: deps.responseMs },
-        );
-        await checkpoint();
-        await deps.expand(page, row, plan.handle, deps.origin, checkpoint);
-        await waitIdentity(page, row);
-        await checkpoint();
-        await requireInstagramArchive(store, row);
-        sending =
-          (await writer.check(row, run.runId, now().toISOString(), true)) ??
-          undefined;
-        if (!sending || sending.state !== 'sending')
-          throw new CliError('RUN_STOPPED');
-        finalClick = false;
-        await deps.click(page, row, plan.handle, deps.origin, async () => {
-          await checkpoint();
-          await admit();
-          if (dateInZone(now(), plan.timeZone) !== plan.day)
-            throw new CliError('STALE_PLAN');
-          await writer.requireInstagramDecision(row);
-          await requireInstagramArchive(store, row);
-          permission.arm({
-            page: page!,
-            origin: deps.origin,
-            account: plan.handle,
-            postCode: row.context.post.code,
-            commentId: row.context.comment.id,
-            attemptId: sending!.attemptId,
-            beforeRequest: async () => {
-              await checkpoint();
-              await admit();
-              await writer.requireInstagramDecision(row);
-              await requireInstagramArchive(store, row);
-              if (dateInZone(now(), plan.timeZone) !== plan.day)
-                throw new CliError('STALE_PLAN');
-            },
-          });
-          finalClick = true;
-        });
-        const deadline = performance.now() + deps.responseMs;
-        let confirmed = false;
-        while (performance.now() < deadline) {
-          await checkpoint();
-          const receipt = permission.result();
-          if (receipt && !receipt.accepted)
-            throw new InstagramDeleteStop('receipt-unconfirmed');
-          if (receipt?.accepted && (await deps.uiConfirmed(page))) {
-            confirmed = true;
-            break;
+        if (step.route === 'list') {
+          // B1: the list route, under the same pace, batch, day cap, warning
+          // gate and stops as the post route; its capability is armed only
+          // inside the journal's sending window. Never run in a browser yet.
+          const row = step.row;
+          let outcome: 'deleted' | 'ambiguous';
+          try {
+            outcome = await (deps.listDelete ?? deleteFromList)(
+              page,
+              row,
+              plan.handle,
+              deps,
+              guard,
+              async () => {
+                await checkpoint();
+                await admit();
+                if (dateInZone(now(), plan.timeZone) !== plan.day)
+                  throw new CliError('STALE_PLAN');
+                await writer.requireInstagramDecision(row);
+                sending =
+                  (await writer.check(
+                    row,
+                    run.runId,
+                    now().toISOString(),
+                    true,
+                  )) ?? undefined;
+                if (
+                  !sending ||
+                  sending.state !== 'sending' ||
+                  sending.route !== 'list'
+                )
+                  throw new CliError('RUN_STOPPED');
+                listPermission.armList({
+                  page: page!,
+                  origin: deps.origin,
+                  account: plan.handle,
+                  attemptId: sending.attemptId,
+                  beforeRequest: async () => {
+                    await checkpoint();
+                    await admit();
+                    await writer.requireInstagramDecision(row);
+                    if (dateInZone(now(), plan.timeZone) !== plan.day)
+                      throw new CliError('STALE_PLAN');
+                  },
+                });
+                finalClick = true;
+              },
+              async () => {
+                await checkpoint();
+                await writer.pageOpen(
+                  run.runId,
+                  now().toISOString(),
+                  plan.timeZone,
+                );
+              },
+            );
+          } catch (caught) {
+            // No row or several rows on the day: nothing was sent, the
+            // comment stays manual and the run takes the next one.
+            if (caught instanceof ListDeleteManualResult && !sending) {
+              listManual[caught.cause]++;
+              continue;
+            }
+            throw caught;
           }
-          await pause(100);
+          const deadline = performance.now() + deps.responseMs;
+          let accepted = false;
+          while (performance.now() < deadline) {
+            await checkpoint();
+            const receipt = listPermission.result();
+            if (receipt && !receipt.accepted) break;
+            if (receipt?.accepted) {
+              accepted = true;
+              break;
+            }
+            await pause(100);
+          }
+          if (
+            listDeleteSettlement({ receiptAccepted: accepted, outcome }) !==
+            'deleted'
+          )
+            throw new InstagramDeleteStop('receipt-unconfirmed');
+          await network.flush();
+          await checkpoint();
+          run.bodyShapes['delete-comment-list'] =
+            listPermission.result()!.shape;
+          await settle('deleted', null);
+          listPermission.disarm();
+          finalClick = false;
+        } else {
+          const row = step.row;
+          await writer.pageOpen(run.runId, now().toISOString(), plan.timeZone);
+          await page.goto(
+            new URL(
+              `/${row.context.post.kind}/${row.context.post.code}/c/${row.context.comment.id}/`,
+              deps.origin,
+            ).href,
+            { waitUntil: 'domcontentloaded', timeout: deps.responseMs },
+          );
+          await checkpoint();
+          await deps.expand(page, row, plan.handle, deps.origin, checkpoint);
+          await waitIdentity(page, row);
+          await checkpoint();
+          await requireInstagramArchive(store, row);
+          sending =
+            (await writer.check(row, run.runId, now().toISOString(), true)) ??
+            undefined;
+          if (!sending || sending.state !== 'sending')
+            throw new CliError('RUN_STOPPED');
+          finalClick = false;
+          await deps.click(page, row, plan.handle, deps.origin, async () => {
+            await checkpoint();
+            await admit();
+            if (dateInZone(now(), plan.timeZone) !== plan.day)
+              throw new CliError('STALE_PLAN');
+            await writer.requireInstagramDecision(row);
+            await requireInstagramArchive(store, row);
+            permission.arm({
+              page: page!,
+              origin: deps.origin,
+              account: plan.handle,
+              postCode: row.context.post.code,
+              commentId: row.context.comment.id,
+              attemptId: sending!.attemptId,
+              beforeRequest: async () => {
+                await checkpoint();
+                await admit();
+                await writer.requireInstagramDecision(row);
+                await requireInstagramArchive(store, row);
+                if (dateInZone(now(), plan.timeZone) !== plan.day)
+                  throw new CliError('STALE_PLAN');
+              },
+            });
+            finalClick = true;
+          });
+          const deadline = performance.now() + deps.responseMs;
+          let confirmed = false;
+          while (performance.now() < deadline) {
+            await checkpoint();
+            const receipt = permission.result();
+            if (receipt && !receipt.accepted)
+              throw new InstagramDeleteStop('receipt-unconfirmed');
+            if (receipt?.accepted && (await deps.uiConfirmed(page))) {
+              confirmed = true;
+              break;
+            }
+            await pause(100);
+          }
+          if (!confirmed) throw new InstagramDeleteStop('receipt-unconfirmed');
+          await network.flush();
+          await checkpoint();
+          // Receipt admission accepts only the exact {status:'ok'} shape.
+          // Any unconfirmed attempt re-arms the next watched canary in the plan.
+          run.bodyShapes['delete-comment'] = permission.result()!.shape;
+          await settle('deleted', null);
+          permission.disarm();
+          finalClick = false;
         }
-        if (!confirmed) throw new InstagramDeleteStop('receipt-unconfirmed');
-        await network.flush();
-        await checkpoint();
-        // Receipt admission accepts only the exact {status:'ok'} shape.
-        // Any unconfirmed attempt re-arms the next watched canary in the plan.
-        run.bodyShapes['delete-comment'] = permission.result()!.shape;
-        await settle('deleted', null);
-        permission.disarm();
-        finalClick = false;
         completed++;
         confirmation.update({ completed, phase: 'running' });
-        if (plan.canary) {
+        if (selection.canary) {
           confirmation.update({
             phase: 'canary',
             result:
@@ -656,6 +779,7 @@ export async function runInstagramDeletion(
       }
     }
     permission.disarm();
+    listPermission.disarm();
     const finalize = async (action: () => Promise<unknown>) => {
       try {
         await action();
@@ -733,6 +857,10 @@ export async function runInstagramDeletion(
               perDay,
             },
             canary: plan.canary,
+            // B1: counts only; the watched route and list rows left manual.
+            listCanary: plan.listCanary,
+            watchedRoute: selection.canary,
+            listManual,
             accepted: checked,
             endReason,
             stop:

@@ -23,9 +23,9 @@ import type { RowReadCounts } from './selectors.ts';
  * `LIST_DELETE_CONTROLS`; every decision comes from `list-delete.ts`.
  *
  * NOT YET RUN IN ANY BROWSER, not even against the generated fake route
- * (`e2e/fake-instagram/list-delete-page.ts`). The deletion runner does not
- * call it yet, so no run arms a list deletion. Instagram's real Select
- * controls, checkbox markup, confirmation wording and receipt are unmeasured.
+ * (`e2e/fake-instagram/list-delete-page.ts`). The deletion runner calls it
+ * for list rows. Instagram's real Select controls, checkbox markup,
+ * confirmation wording and receipt are unmeasured.
  */
 export class ListDeleteManualResult extends Error {
   readonly cause: Extract<ListDeleteManual, 'no-row' | 'several-rows'>;
@@ -45,8 +45,11 @@ async function filteredDay(
   handle: string,
   deps: ContextDependencies,
   guard: () => void,
+  opened: () => Promise<void>,
 ): Promise<FilteredRead> {
   const counts: RowReadCounts = { emptySkipped: 0, otherName: 0 };
+  // Every list load counts as an Instagram page open, as the post mode's do.
+  await opened();
   await navigateList(page, handle, deps, guard, counts);
   const filter = {
     applied: false,
@@ -142,10 +145,11 @@ export async function deleteFromList(
   deps: ContextDependencies,
   guard: () => void,
   beforeFinal: () => Promise<void>,
+  opened: () => Promise<void> = () => Promise.resolve(),
 ): Promise<'deleted' | 'ambiguous'> {
   if (row.context.confirmedBy !== 'list')
     throw new CliError('INSTAGRAM_SHAPE_CHANGED');
-  const before = await filteredDay(page, row, handle, deps, guard);
+  const before = await filteredDay(page, row, handle, deps, guard, opened);
   if (!before.readbackMatched) throw new CliError('INSTAGRAM_SHAPE_CHANGED');
   const target = listTargetRow(before.rows, row.item, handle);
   if (target.kind === 'manual') throw new ListDeleteManualResult(target.cause);
@@ -183,7 +187,7 @@ export async function deleteFromList(
   }
   let after: FilteredRead | null = null;
   try {
-    after = await filteredDay(page, row, handle, deps, guard);
+    after = await filteredDay(page, row, handle, deps, guard, opened);
   } catch (error) {
     if (error instanceof InstagramDeleteStop) throw error;
     after = null;

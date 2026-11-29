@@ -247,6 +247,7 @@ export function validateWorkspace(input: unknown): WorkspaceV2 {
     validateInstagramDeletionEvidence(
       workspace.browserAttempts ?? [],
       workspace.instagramContext ?? [],
+      workspace.schemaVersion,
     );
     if (workspace.schemaVersion >= 3)
       validateBrowserOutcomes(

@@ -705,17 +705,46 @@ export function validateBrowserOutcomes(
       throw new Error('INVALID_BROWSER_OUTCOME');
 }
 
+/**
+ * Version 14, B1: the generated model of Instagram's list delete operation
+ * that a list deletion's receipt must name. The real operation is unmeasured.
+ */
+export const INSTAGRAM_LIST_DELETE_PATH = '/api/v1/web/comments/bulk/delete/';
+/**
+ * Deletion evidence per attempt. Below version 14 only a post confirmation
+ * with an exported-owner match may carry a deletion; from version 14 every
+ * post confirmation may (B3.1), and a list confirmation may through the list
+ * route (B1), the maintainer's decision of 2026-11-24 13:44 local.
+ */
 export function validateInstagramDeletionEvidence(
   attempts: readonly BrowserAttempt[],
   contexts: readonly InstagramContext[],
+  version = 14,
 ): void {
   const byItem = new Map(contexts.map((c) => [c.itemId, c]));
   for (const attempt of attempts)
     if (attempt.action === 'delete-comment') {
       const context = attempt.itemId ? byItem.get(attempt.itemId) : undefined;
       if (
+        version >= 14 &&
+        context?.confirmedBy === 'list' &&
+        attempt.route === 'list'
+      ) {
+        if (
+          attempt.state === 'deleted' &&
+          (!attempt.settles ||
+            attempt.receipt?.method !== 'POST' ||
+            attempt.receipt.status !== 200 ||
+            attempt.receipt.shape?.join(',') !== 'status' ||
+            attempt.receipt.path !== INSTAGRAM_LIST_DELETE_PATH)
+        )
+          throw new Error('INVALID_INSTAGRAM_DELETION');
+        continue;
+      }
+      if (
         context?.confirmedBy !== 'post' ||
-        context.ownerCheck !== 'matched-export' ||
+        attempt.route !== undefined ||
+        (version < 14 && context.ownerCheck !== 'matched-export') ||
         !context.comment.id ||
         !context.comment.createdAt
       )

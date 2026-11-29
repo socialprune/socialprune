@@ -13,9 +13,9 @@ export interface InstagramDeleteTarget {
 /** An in-memory, one-shot admission for a request the page itself sends.
  * No request is constructed or replayed here. Unrecognized writes stay blocked. */
 export class InstagramDeletePermission {
-  private target: InstagramDeleteTarget | undefined;
-  private consumed = false;
-  private request: Request | undefined;
+  protected target: InstagramDeleteTarget | undefined;
+  protected consumed = false;
+  protected request: Request | undefined;
   private responseSeen = false;
   private receipt:
     | {
@@ -35,6 +35,10 @@ export class InstagramDeletePermission {
       !/^[A-Za-z0-9_-]{1,64}$/.test(target.postCode)
     )
       throw new Error('DELETE_PERMISSION_INVALID');
+    this.bind(target);
+  }
+  /** Starts a fresh single-use admission for a checked target. */
+  protected bind(target: InstagramDeleteTarget): void {
     this.target = target;
     this.consumed = false;
     this.request = undefined;

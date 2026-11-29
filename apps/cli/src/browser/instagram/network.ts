@@ -404,7 +404,10 @@ export async function guardInstagramNetwork(
   limitSignals = new LimitSignals(),
   onStop: (error: ContextStop) => void = () => {},
   pageAllowed: (page: Page) => Promise<boolean> = () => Promise.resolve(true),
-  deletion?: import('./delete-permission.ts').InstagramDeletePermission,
+  deletion?: Pick<
+    import('./delete-permission.ts').InstagramDeletePermission,
+    'admit' | 'beforeRequest' | 'response'
+  >,
   deletionMode = false,
 ) {
   const abortedHosts: Record<string, number> = {};

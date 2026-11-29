@@ -821,7 +821,11 @@ export async function restoreBackup(
           browserAttempts,
         );
         validateBrowserOutcomes(browserAttempts, browserOutcomes);
-        validateInstagramDeletionEvidence(browserAttempts, instagramContext);
+        validateInstagramDeletionEvidence(
+          browserAttempts,
+          instagramContext,
+          version ?? 0,
+        );
         const accountedReads = new Set<string>();
         for (const original of originalRecords)
           if (original.signedIn) {

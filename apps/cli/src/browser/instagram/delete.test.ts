@@ -46,6 +46,7 @@ import { createWorkspace } from '@socialprune/core/workspace/store';
 import { restoreWorkspace } from '../../workspace/services.ts';
 import { writeFile } from 'node:fs/promises';
 import { restrictionSignal } from './signals.ts';
+import { LIST_DELETE_REQUEST } from './list-delete.ts';
 
 async function harness(count = 2) {
   const directory = await mkdtemp(join(tmpdir(), 'sp-d10-delete-'));
@@ -531,6 +532,102 @@ test('D2 revision: list rows are bound into the plan hash and a run refuses a pl
   } finally {
     for (const store of stores) await store.close();
     for (const root of roots) await rm(root, { recursive: true, force: true });
+  }
+});
+test('B1 and B3.1 the journal opens a list route for a list row and a post attempt for an owner-less row, and binds the list receipt', async () => {
+  const workspace = await listWorkspace();
+  const directory = await mkdtemp(join(tmpdir(), 'sp-b1-journal-'));
+  const store = await SQLiteStore.open(join(directory, 'socialprune.sqlite'), {
+    initial: workspace,
+  });
+  try {
+    const account = workspace.items[0]!.account.key;
+    const plan = await planInstagramDeletion(
+      store,
+      account,
+      new Date('2026-11-29T12:00:00Z'),
+    );
+    const writer = store.browserOutcomeWriter();
+    const runId = 'generated-b1-run';
+    await writer.begin({
+      runId,
+      platform: 'instagram',
+      accountKey: account,
+      mode: 'delete',
+      planHash: plan.hash,
+      startedAt: '2026-11-29T12:00:00.000Z',
+      endedAt: null,
+      endReason: null,
+      bodyShapes: { 'deletion-protocol': [INSTAGRAM_DELETION_PROTOCOL] },
+      profileReport: null,
+      ownerPid: process.pid,
+      pageOpens: 0,
+      pageDays: {},
+      pageZone: plan.timeZone,
+    });
+    const post = await writer.check(
+      plan.rows[0]!,
+      runId,
+      '2026-11-29T12:00:10.000Z',
+      true,
+    );
+    expect(post).toMatchObject({ state: 'sending' });
+    expect(post?.route).toBeUndefined();
+    await writer.settle({
+      attemptId: 'generated-b1-post-failed',
+      runId,
+      itemId: post!.itemId,
+      action: 'delete-comment',
+      state: 'failed',
+      settles: post!.attemptId,
+      at: '2026-11-29T12:00:11.000Z',
+      code: 'GENERATED',
+    });
+    const list = await writer.check(
+      plan.listRows[0]!,
+      runId,
+      '2026-11-29T12:01:00.000Z',
+      true,
+    );
+    expect(list).toMatchObject({ state: 'sending', route: 'list' });
+    const settlement = {
+      attemptId: 'generated-b1-list-deleted',
+      runId,
+      itemId: list!.itemId,
+      action: 'delete-comment' as const,
+      state: 'deleted' as const,
+      settles: list!.attemptId,
+      at: '2026-11-29T12:01:05.000Z',
+      code: null,
+      route: 'list' as const,
+      receipt: {
+        method: 'POST',
+        path: LIST_DELETE_REQUEST.path,
+        status: 200,
+        shape: ['status'],
+      },
+    };
+    for (const wrong of [
+      { ...settlement, route: undefined },
+      { ...settlement, receipt: { ...settlement.receipt, path: '/x/' } },
+      { ...settlement, receipt: { ...settlement.receipt, status: 500 } },
+    ])
+      await expect(
+        writer.settle(wrong, 'deleted-via-browser'),
+      ).rejects.toMatchObject({ code: 'WORKSPACE_INVALID' });
+    await writer.settle(settlement, 'deleted-via-browser');
+    const attempts = (await store.browserJournal()).attempts.filter(
+      (a) => a.runId === runId,
+    );
+    expect(attempts.map((a) => [a.state, a.route ?? null])).toEqual([
+      ['sending', null],
+      ['failed', null],
+      ['sending', 'list'],
+      ['deleted', 'list'],
+    ]);
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 test('B3.1 a list confirmation plans for list deletion and owner-not-in-export plans on the post', async () => {

@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { DecisionEvent, InstagramContext, Item } from '@socialprune/core';
+import type {
+  BrowserAttempt,
+  BrowserRun,
+  DecisionEvent,
+  InstagramContext,
+  Item,
+} from '@socialprune/core';
 import {
   repliesObserved,
   validateInstagramContextItem,
@@ -43,6 +49,8 @@ export interface InstagramDeletePlan {
   eligibility: InstagramEligibility;
   hash: string;
   canary: boolean;
+  /** B1: the list mode's own watched-canary requirement. */
+  listCanary: boolean;
   archiveMissing: { likes: number; replies: number; both: number };
   archiveCapped: number;
   manual: {
@@ -88,6 +96,70 @@ export async function requireInstagramArchive(
       throw new CliError('RUN_STOPPED');
   });
 }
+/**
+ * Whether the next run must be a watched canary, per route. A canary counts
+ * for the route its watched attempt took (B1: a list canary for the list
+ * mode, a post canary for the post mode). Every historical ambiguous or
+ * unsettled attempt and every shape-changed stop requires a new one on both.
+ */
+export function instagramCanaryState(
+  accountKey: string,
+  runs: readonly BrowserRun[],
+  attempts: readonly BrowserAttempt[],
+): { canary: boolean; listCanary: boolean } {
+  let acceptedAt = 0,
+    acceptedListAt = 0,
+    invalidatedAt = 0;
+  const deletionRuns = new Set<string>();
+  for (const run of runs)
+    if (
+      run.accountKey === accountKey &&
+      run.platform === 'instagram' &&
+      run.mode === 'delete'
+    ) {
+      deletionRuns.add(run.runId);
+      if (
+        run.endReason === 'canary' &&
+        run.canaryAcceptedAt &&
+        run.bodyShapes['deletion-protocol']?.join(',') ===
+          INSTAGRAM_DELETION_PROTOCOL
+      ) {
+        const list = attempts.some(
+          (a) =>
+            a.runId === run.runId &&
+            a.action === 'delete-comment' &&
+            a.route === 'list',
+        );
+        const at = Date.parse(run.canaryAcceptedAt);
+        if (list) acceptedListAt = Math.max(acceptedListAt, at);
+        else acceptedAt = Math.max(acceptedAt, at);
+      }
+      if (
+        run.bodyShapes['stop']?.some((code) =>
+          ['INSTAGRAM_SHAPE_CHANGED', 'SHAPE_CHANGED'].includes(code),
+        )
+      )
+        invalidatedAt = Math.max(
+          invalidatedAt,
+          Date.parse(run.endedAt ?? run.startedAt),
+        );
+    }
+  for (const attempt of attempts)
+    if (
+      deletionRuns.has(attempt.runId) &&
+      attempt.action === 'delete-comment' &&
+      (attempt.state === 'ambiguous' ||
+        (attempt.state === 'sending' &&
+          !attempts.some(
+            (settlement) => settlement.settles === attempt.attemptId,
+          )))
+    )
+      invalidatedAt = Math.max(invalidatedAt, Date.parse(attempt.at));
+  return {
+    canary: acceptedAt === 0 || invalidatedAt >= acceptedAt,
+    listCanary: acceptedListAt === 0 || invalidatedAt >= acceptedListAt,
+  };
+}
 export async function planInstagramDeletion(
   store: WorkspaceStore,
   accountKey: string,
@@ -118,45 +190,13 @@ export async function planInstagramDeletion(
     const attempts = [];
     for await (const attempt of tx.browserAttempts.iterate())
       attempts.push(attempt);
-    let acceptedAt = 0,
-      invalidatedAt = 0;
-    const deletionRuns = new Set<string>();
-    for await (const run of tx.browserRuns.iterate())
-      if (
-        run.accountKey === accountKey &&
-        run.platform === 'instagram' &&
-        run.mode === 'delete'
-      ) {
-        deletionRuns.add(run.runId);
-        if (
-          run.endReason === 'canary' &&
-          run.canaryAcceptedAt &&
-          run.bodyShapes['deletion-protocol']?.join(',') ===
-            INSTAGRAM_DELETION_PROTOCOL
-        )
-          acceptedAt = Math.max(acceptedAt, Date.parse(run.canaryAcceptedAt));
-        if (
-          run.bodyShapes['stop']?.some((code) =>
-            ['INSTAGRAM_SHAPE_CHANGED', 'SHAPE_CHANGED'].includes(code),
-          )
-        )
-          invalidatedAt = Math.max(
-            invalidatedAt,
-            Date.parse(run.endedAt ?? run.startedAt),
-          );
-      }
-    for (const attempt of attempts)
-      if (
-        deletionRuns.has(attempt.runId) &&
-        attempt.action === 'delete-comment' &&
-        (attempt.state === 'ambiguous' ||
-          (attempt.state === 'sending' &&
-            !attempts.some(
-              (settlement) => settlement.settles === attempt.attemptId,
-            )))
-      )
-        invalidatedAt = Math.max(invalidatedAt, Date.parse(attempt.at));
-    const canary = acceptedAt === 0 || invalidatedAt >= acceptedAt;
+    const runs = [];
+    for await (const run of tx.browserRuns.iterate()) runs.push(run);
+    const { canary, listCanary } = instagramCanaryState(
+      accountKey,
+      runs,
+      attempts,
+    );
     const manual = {
       noContext: 0,
       list: 0,
@@ -309,6 +349,7 @@ export async function planInstagramDeletion(
           // them before acting. Without list rows the hash stays as before.
           ...(listRows.length
             ? {
+                listCanary,
                 listRows: listRows.map(({ item, decision, context }) => ({
                   item,
                   decision: decision.eventId,
@@ -329,11 +370,52 @@ export async function planInstagramDeletion(
       eligibility,
       hash,
       canary,
+      listCanary,
       manual,
       archiveMissing,
       archiveCapped,
     };
   });
+}
+export type InstagramDeleteStep =
+  | { route: 'post'; row: InstagramDeleteRow }
+  | { route: 'list'; row: InstagramListDeleteRow };
+/** B1: list rows a list canary may try before one reaches the final click. */
+export const LIST_CANARY_TRIES = 5;
+/**
+ * B1: what a deletion run acts on. A required canary with rows to act on is
+ * the whole run: the post canary is the first post row; the list canary is
+ * the first list row that is still found as one row on its day, at most
+ * LIST_CANARY_TRIES, and the run ends after its one deletion. A post canary
+ * never accepts the list mode and a list canary never the post mode. Without
+ * a required canary the post rows run first, then the list rows.
+ */
+export function instagramDeleteSelection(
+  plan: Pick<
+    InstagramDeletePlan,
+    'rows' | 'listRows' | 'canary' | 'listCanary'
+  >,
+): { canary: 'post' | 'list' | null; steps: InstagramDeleteStep[] } {
+  if (plan.canary && plan.rows.length)
+    return { canary: 'post', steps: [{ route: 'post', row: plan.rows[0]! }] };
+  if (plan.listCanary && plan.listRows.length)
+    return {
+      canary: 'list',
+      steps: plan.listRows
+        .slice(0, LIST_CANARY_TRIES)
+        .map((row) => ({ route: 'list' as const, row })),
+    };
+  return {
+    canary: null,
+    steps: [
+      ...(plan.canary
+        ? []
+        : plan.rows.map((row) => ({ route: 'post' as const, row }))),
+      ...(plan.listCanary
+        ? []
+        : plan.listRows.map((row) => ({ route: 'list' as const, row }))),
+    ],
+  };
 }
 export function instagramDeleteSummary(
   plan: InstagramDeletePlan,
@@ -342,9 +424,21 @@ export function instagramDeleteSummary(
   return {
     dryRun: true,
     planned: plan.rows.length,
-    // B3.1: counts by closed eligibility class; list deletions are counted
-    // here and run only through B1's list mode, which is not yet armed.
+    // B3.1: counts by closed eligibility class. B1: list deletions run
+    // through the list mode, with their own watched canary.
     eligibility: plan.eligibility,
+    listPlanned: plan.listRows.length,
+    listCanary: plan.listCanary,
+    // B1: the watched first comment of the next run and its route.
+    watched: (() => {
+      const selection = instagramDeleteSelection(plan);
+      return selection.canary
+        ? {
+            route: selection.canary,
+            itemId: selection.steps[0]!.row.item.id,
+          }
+        : null;
+    })(),
     manual: plan.manual,
     archiveMissing: plan.archiveMissing,
     archiveCapped: plan.archiveCapped,

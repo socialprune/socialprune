@@ -38,7 +38,7 @@ export interface InstagramDeletePlan {
   timeZone: string;
   day: string;
   rows: InstagramDeleteRow[];
-  /** B1: planned list deletions; outside the post rows and their hash rows. */
+  /** B1: planned list deletions, bound into `hash` beside the post rows. */
   listRows: InstagramListDeleteRow[];
   eligibility: InstagramEligibility;
   hash: string;
@@ -177,14 +177,18 @@ export async function planInstagramDeletion(
     };
     const archiveMissing = { likes: 0, replies: 0, both: 0 };
     let archiveCapped = 0;
+    // The account's latest exported Instagram item of any kind (export edge).
+    let latestAt = Number.NEGATIVE_INFINITY;
     for await (const stored of tx.items.iterate())
       if (
         stored.item.platform === 'instagram' &&
-        stored.item.kind === 'comment' &&
         stored.item.account.key === accountKey &&
         (await tx.imports.get(stored.importId))?.status === 'complete'
-      )
-        items.push(stored.item);
+      ) {
+        const at = Date.parse(stored.item.createdAt);
+        if (at > latestAt) latestAt = at;
+        if (stored.item.kind === 'comment') items.push(stored.item);
+      }
     for (const item of items) {
       const state = await tx.state.get(item.id),
         decision = decisions.get(item.id);
@@ -218,7 +222,9 @@ export async function planInstagramDeletion(
       // through the comments list, guarded against a wrong comment.
       if (context.confirmedBy === 'list') {
         manual.list++;
-        const block = unresolved ? 'unresolved' : listDeleteBlock(item, items);
+        const block = unresolved
+          ? 'unresolved'
+          : listDeleteBlock(item, items, latestAt);
         if (block) {
           eligibility.listManual[block]++;
           continue;
@@ -298,6 +304,18 @@ export async function planInstagramDeletion(
             decision: decision.eventId,
             context,
           })),
+          // Parent review of 2026-11-29: list deletions are bound to the
+          // reviewed plan like post rows, so a run re-derives and compares
+          // them before acting. Without list rows the hash stays as before.
+          ...(listRows.length
+            ? {
+                listRows: listRows.map(({ item, decision, context }) => ({
+                  item,
+                  decision: decision.eventId,
+                  context,
+                })),
+              }
+            : {}),
         }),
       )
       .digest('hex');

@@ -429,7 +429,12 @@ test.each(['en', 'de'] as const)(
 // worden ist"): list confirmations plan through the list route and an owner
 // missing from the export plans on the post. Former title: "D10 list
 // confirmations and owner-not-in-export never enter a deletion plan".
-test('B3.1 a list confirmation plans for list deletion and owner-not-in-export plans on the post', async () => {
+/**
+ * Two marked comments: the first list-confirmed, the second owner-less and
+ * post-confirmed. With `edge` false the list comment lies three days before
+ * the latest exported item, outside the export edge.
+ */
+async function listWorkspace(edge = false) {
   const workspace = await instagramDeleteFixture(2);
   workspace.instagramContext![0] = {
     ...workspace.instagramContext![0]!,
@@ -438,8 +443,98 @@ test('B3.1 a list confirmation plans for list deletion and owner-not-in-export p
   };
   delete workspace.instagramContext![0].likes;
   delete workspace.instagramContext![0].replies;
+  if (!edge)
+    workspace.items[0]!.createdAt = new Date(
+      Date.parse(workspace.items[0]!.createdAt) - 3 * 86_400_000,
+    ).toISOString();
   workspace.instagramContext![1]!.ownerCheck = 'not-in-export';
   workspace.items[1]!.reference.ownerHandle = null;
+  return workspace;
+}
+test('W3 a list confirmation within 48 hours before the latest exported item stays manual as export-edge', async () => {
+  const workspace = await listWorkspace(true);
+  const directory = await mkdtemp(join(tmpdir(), 'sp-w3-edge-'));
+  const store = await SQLiteStore.open(join(directory, 'socialprune.sqlite'), {
+    initial: workspace,
+  });
+  try {
+    const plan = await planInstagramDeletion(
+      store,
+      workspace.items[0]!.account.key,
+    );
+    expect(plan.listRows).toEqual([]);
+    expect(plan.eligibility.list).toBe(0);
+    expect(plan.eligibility.listManual).toMatchObject({ 'export-edge': 1 });
+    expect(instagramDeleteSummary(plan, 'en').eligibility).toMatchObject({
+      listManual: { 'export-edge': 1 },
+    });
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+test('D2 revision: list rows are bound into the plan hash and a run refuses a plan that did not bind them', async () => {
+  const withList = await listWorkspace();
+  const without = await listWorkspace();
+  // The same post row, but the list comment has no context record.
+  without.instagramContext!.splice(0, 1);
+  without.counts = {
+    ...without.counts,
+    instagramContext: without.instagramContext!.length,
+  };
+  const roots = [
+    await mkdtemp(join(tmpdir(), 'sp-d2-list-')),
+    await mkdtemp(join(tmpdir(), 'sp-d2-post-')),
+  ];
+  const stores = [
+    await SQLiteStore.open(join(roots[0]!, 'socialprune.sqlite'), {
+      initial: withList,
+    }),
+    await SQLiteStore.open(join(roots[1]!, 'socialprune.sqlite'), {
+      initial: without,
+    }),
+  ];
+  const now = () => new Date('2026-11-29T12:00:00Z');
+  try {
+    const account = withList.items[0]!.account.key;
+    const [a, b] = [
+      await planInstagramDeletion(stores[0]!, account, now()),
+      await planInstagramDeletion(stores[1]!, account, now()),
+    ];
+    expect(a.listRows).toHaveLength(1);
+    expect(b.listRows).toHaveLength(0);
+    expect(a.rows.map((row) => row.item.id)).toEqual(
+      b.rows.map((row) => row.item.id),
+    );
+    expect(a.hash).not.toBe(b.hash);
+    // A plan made without the list row is stale once the list row exists.
+    await expect(
+      runInstagramDeletion({
+        store: stores[0]!,
+        workspace: roots[0]!,
+        plan: b,
+        profile: 'not-opened',
+        executablePath: 'not-opened',
+        lang: 'en',
+        list: '',
+        verify: false,
+        now,
+        signal: new AbortController().signal,
+        notice: () => {},
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_PLAN' });
+    expect(
+      (await stores[0]!.browserJournal()).runs.filter(
+        (run) => run.mode === 'delete',
+      ),
+    ).toEqual([]);
+  } finally {
+    for (const store of stores) await store.close();
+    for (const root of roots) await rm(root, { recursive: true, force: true });
+  }
+});
+test('B3.1 a list confirmation plans for list deletion and owner-not-in-export plans on the post', async () => {
+  const workspace = await listWorkspace();
   const directory = await mkdtemp(join(tmpdir(), 'sp-d10-manual-'));
   const store = await SQLiteStore.open(join(directory, 'socialprune.sqlite'), {
     initial: workspace,

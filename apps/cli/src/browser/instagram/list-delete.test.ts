@@ -3,8 +3,10 @@ import type { Item } from '@socialprune/core';
 import { instagramContractItem } from '@socialprune/core/workspace/store-contract';
 import {
   confirmationCount,
+  LIST_EDGE_MS,
   LIST_TWIN_MS,
   listDeleteBlock,
+  listExportEdge,
   listDeleteReadBack,
   listTargetRow,
   listTwin,
@@ -21,6 +23,7 @@ const item = (id: string, createdAt: string, text = base.text): Item => ({
 });
 const target = item('instagram:generated-target', '2026-01-10T12:00:00.000Z');
 const row = (text = base.text, username = handle) => ({ username, text });
+const latest = Date.parse('2026-02-01T00:00:00.000Z');
 
 test('B1.1 a same-text comment of his within 36 hours blocks list deletion', () => {
   expect(LIST_TWIN_MS).toBe(129_600_000);
@@ -39,8 +42,8 @@ test('B1.1 a same-text comment of his within 36 hours blocks list deletion', () 
   );
   expect(listTwin(target, [target, near])).toBe(true);
   expect(listTwin(target, [target, far, other])).toBe(false);
-  expect(listDeleteBlock(target, [target, near])).toBe('twin-36h');
-  expect(listDeleteBlock(target, [target, far])).toBeNull();
+  expect(listDeleteBlock(target, [target, near], latest)).toBe('twin-36h');
+  expect(listDeleteBlock(target, [target, far], latest)).toBeNull();
   // A different account's comment never counts as his twin.
   expect(
     listTwin(target, [
@@ -55,8 +58,31 @@ test('B1.4 a text-less comment never qualifies for list deletion', () => {
       listDeleteBlock(
         item('instagram:generated-empty', target.createdAt, text as string),
         [],
+        latest,
       ),
     ).toBe('textless');
+});
+test('W3 a comment within 48 hours before the latest exported item stays manual as export-edge', () => {
+  expect(LIST_EDGE_MS).toBe(172_800_000);
+  const at = Date.parse(target.createdAt);
+  for (const latestAt of [at, at + 1, at + LIST_EDGE_MS]) {
+    expect(listExportEdge(target, latestAt)).toBe(true);
+    expect(listDeleteBlock(target, [target], latestAt)).toBe('export-edge');
+  }
+  expect(listExportEdge(target, at + LIST_EDGE_MS + 1)).toBe(false);
+  expect(listDeleteBlock(target, [target], at + LIST_EDGE_MS + 1)).toBeNull();
+  // An unknown latest export time keeps the comment out as well.
+  expect(listDeleteBlock(target, [target], Number.NEGATIVE_INFINITY)).toBe(
+    'export-edge',
+  );
+  // Text-less and twins keep their own, earlier cause.
+  expect(
+    listDeleteBlock(
+      item('instagram:generated-e', target.createdAt, ''),
+      [],
+      at,
+    ),
+  ).toBe('textless');
 });
 test('B1.1 exactly one row with the exact normalized text under his username', () => {
   expect(

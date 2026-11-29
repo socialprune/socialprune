@@ -15,8 +15,21 @@ export const LIST_DELETE_MANUAL = [
   'no-row',
   'several-rows',
   'unresolved',
+  'export-edge',
 ] as const;
 export type ListDeleteManual = (typeof LIST_DELETE_MANUAL)[number];
+
+/**
+ * Parent review of 2026-11-29 (W3): a same-text comment written after the
+ * export on the export's last days is not in the export, so the twin check
+ * cannot see it. A list-confirmed comment whose export time lies within 48
+ * hours before the account's latest exported Instagram item stays manual.
+ */
+export const LIST_EDGE_MS = 48 * 3_600_000;
+export function listExportEdge(item: Item, latestAt: number): boolean {
+  const at = Date.parse(item.createdAt);
+  return Number.isFinite(latestAt) && latestAt - at <= LIST_EDGE_MS;
+}
 
 /** B1.1: another comment of his with the same text within 36 hours. */
 export const LIST_TWIN_MS = 36 * 3_600_000;
@@ -36,13 +49,20 @@ export function listTwin(item: Item, items: readonly Item[]): boolean {
       Math.abs(Date.parse(other.createdAt) - at) <= LIST_TWIN_MS,
   );
 }
-/** B1.1 and B1.4: what keeps a list-confirmed comment out of list deletion. */
+/**
+ * B1.1, B1.4 and the export edge: what keeps a list-confirmed comment out of
+ * list deletion. `latestAt` is the account's latest exported Instagram item
+ * time in milliseconds; an unknown one (not finite) keeps every comment out.
+ */
 export function listDeleteBlock(
   item: Item,
   items: readonly Item[],
+  latestAt: number,
 ): ListDeleteManual | null {
   if (!textOf(item)) return 'textless';
   if (listTwin(item, items)) return 'twin-36h';
+  if (!Number.isFinite(latestAt) || listExportEdge(item, latestAt))
+    return 'export-edge';
   return null;
 }
 /**

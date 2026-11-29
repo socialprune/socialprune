@@ -13,6 +13,7 @@ import {
   restoreBackup,
 } from '@socialprune/core/workspace/backup';
 import { readWorkspace } from '@socialprune/core/workspace/store';
+import { InstagramContextWriter } from '@socialprune/core/workspace/instagram-context-writer';
 
 test('REPLIES-1 CLI to real IndexedDB to CLI backup preserves replies and v11 upgrade invents none', async ({
   page,
@@ -438,6 +439,123 @@ test('C10 v5 backup restores as post and real IndexedDB v5 upgrade rewrites ever
   }
 });
 
+// B2.4 and B4, written on 2026-11-29 and not yet run. A comment whose
+// reading ended not-visible counts as done and stays listed in its own group
+// with its day and the Your activity hint; a confirmed comment links only its
+// post address, opened by the person's click.
+test('B2.4/B4 the Instagram click list keeps not-visible comments in their own done group and links only post addresses', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000);
+  const workspace = await mkdtemp(join(tmpdir(), 'sp-clicklist-not-visible-'));
+  let store: SQLiteStore | undefined;
+  try {
+    await writeContextFixture(workspace);
+    store = await SQLiteStore.open(join(workspace, 'socialprune.sqlite'));
+    const gone = contextInputs.items[3]!,
+      at = '2026-10-16T12:00:00.000Z',
+      writer = new InstagramContextWriter(store);
+    await writer.startRun({
+      runId: 'generated-not-visible-run',
+      accountKey: gone.account.key,
+      planHash: 'd'.repeat(64),
+      startedAt: at,
+    });
+    await writer.sending({
+      attemptId: 'generated-not-visible-send',
+      runId: 'generated-not-visible-run',
+      itemId: gone.id,
+      at,
+    });
+    await writer.step('generated-not-visible-run', at);
+    await writer.settle({
+      attemptId: 'generated-not-visible-send',
+      state: 'not-listed',
+      code: 'not-visible',
+      at,
+      listEvidence: {
+        readbackMatched: true,
+        widenedDays: 1,
+        rows: { first: 2, widened: 3 },
+      },
+    });
+    await writer.endRun({
+      runId: 'generated-not-visible-run',
+      endedAt: at,
+      endReason: 'done',
+      bodyShapes: {},
+      profileReport: {
+        accountBefore: gone.account.handle,
+        accountAfter: gone.account.handle,
+        extensionsBefore: 0,
+        extensionsAfter: 0,
+        changedFiles: [],
+        unexpectedRequests: [],
+      },
+    });
+    let source = '';
+    for await (const bytes of createBackup(store).chunks)
+      source += new TextDecoder().decode(bytes);
+    await store.close();
+    store = undefined;
+    const audit = await observeImport(context, page);
+    await waitForApp(page);
+    expect(
+      await page.evaluate(
+        (text) =>
+          window.workspace.request({
+            type: 'restore',
+            requestId: crypto.randomUUID(),
+            file: new File([text], 'generated-not-visible.json'),
+          }),
+        source,
+      ),
+    ).toMatchObject({ type: 'opened' });
+    for (const item of [contextInputs.items[0]!, gone])
+      expect(
+        await page.evaluate(
+          async (itemId) =>
+            window.workspace.request({
+              type: 'decide',
+              requestId: crypto.randomUUID(),
+              commandId: crypto.randomUUID(),
+              itemIds: [itemId],
+              expected: { [itemId]: 'undecided' },
+              value: 'delete',
+            }),
+          item.id,
+        ),
+      ).toMatchObject({ type: 'committed' });
+    await page.goto('/socialprune/#/clicklist/instagram');
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
+    // Expected: one left, one counted as done in its own group.
+    await expect(page.getByTestId('instagram-not-visible-count')).toHaveText(
+      '1 comment is no longer visible on Instagram and counts as done. It stays listed below so you can look once.',
+    );
+    await expect(page.getByTestId('instagram-not-visible-group')).toHaveText(
+      'No longer visible on Instagram, done',
+    );
+    await expect(page.getByTestId('instagram-not-visible')).toContainText(
+      'Your activity',
+    );
+    const open = page.getByRole('link', {
+      name: 'Open on Instagram',
+      exact: true,
+    });
+    await expect(open).toHaveCount(1);
+    const href = (await open.getAttribute('href'))!;
+    expect(href).toContain(`/p/${contextInputs.codes[0]}/`);
+    expect(href).not.toContain('910001');
+    expect(href).not.toContain('/c/');
+    await page.goto('/socialprune/#/clicklist/instagram/go');
+    await expect(page.getByTestId('delete-card')).toBeVisible();
+    await audit.assert();
+  } finally {
+    await store?.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
 test('Pages retains backed-up Instagram context but shows only each existing fallback under the real network audit', async ({
   page,
   context,

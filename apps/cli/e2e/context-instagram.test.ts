@@ -4644,13 +4644,19 @@ test('C34 IG-18 canary still refuses after fifteen opaque comments with no confi
   }
 }, 180000);
 
-test('C27 readable nonmatching rows reach no-row without list-timeout diagnostics or a reopen', async () => {
+// Revised 2026-11-29 for B2.4 (the maintainer's decision of 2026-11-24 13:44
+// local): a main run now re-reads a no-row comment once with one more day on
+// each side, and both read-backs matched with still no candidate settle
+// not-visible. Former title: "C27 readable nonmatching rows reach no-row
+// without list-timeout diagnostics or a reopen"; former expectations: steps 1
+// and the code no-row. Written, not yet run.
+test('C27/B2.4 readable nonmatching rows on both reads settle not-visible after two matched read-backs, without list-timeout diagnostics or a reopen', async () => {
   const h = await harness('no-row', 2);
   await fullRunReady(h);
   try {
     expect(await h.start('no-canary')).toMatchObject({
       completed: 0,
-      steps: 1,
+      steps: 2,
     });
     const run = (await h.store.browserJournal()).runs.find(
       (run) => run.runId !== 'generated-prior-canary',
@@ -4662,16 +4668,133 @@ test('C27 readable nonmatching rows reach no-row without list-timeout diagnostic
     const report = JSON.parse(text) as { steps: { listTimeout?: unknown }[] };
     expect(JSON.parse(text)).toMatchObject({
       retries: { used: 0, entries: [] },
-      steps: [{ result: 'no-row', candidates: 0 }],
+      steps: [
+        {
+          result: 'no-row',
+          candidates: 0,
+          noRowReread: { widenedDays: 1, filterMatched: true },
+        },
+        { result: 'not-visible', candidates: 0 },
+      ],
     });
     expect(report.steps.every((step) => step.listTimeout === undefined)).toBe(
       true,
     );
     expect((await h.store.browserJournal()).attempts.at(-1)).toMatchObject({
       state: 'not-listed',
-      code: 'no-row',
+      code: 'not-visible',
+      listEvidence: { readbackMatched: true, widenedDays: 1 },
     });
     expect(h.waits).not.toContain(60000);
+  } finally {
+    await h.close();
+  }
+});
+test('B2.4 a candidate on the widened re-read continues as a normal read and confirms on the post', async () => {
+  const h = await harness('success', 2);
+  await fullRunReady(h);
+  // The first list load shows only nonmatching rows; the widened re-read and
+  // every later load show the generated comment again.
+  let loads = 0;
+  h.fake.beforeList(() => {
+    loads++;
+    h.fake.setVariant(loads === 1 ? 'no-row' : 'success');
+    return Promise.resolve();
+  });
+  try {
+    // Expected settlement: confirmed on the post after one no-row re-read.
+    expect(await h.start('no-canary'), h.notices.join('')).toMatchObject({
+      completed: 1,
+      endReason: 'done',
+    });
+    expect(loads).toBeGreaterThanOrEqual(2);
+    const run = (await h.store.browserJournal()).runs.find(
+      (run) => run.runId !== 'generated-prior-canary',
+    )!;
+    const report = JSON.parse(
+      await readFile(
+        join(h.directory, 'context', 'instagram', `canary-${run.runId}.json`),
+        'utf8',
+      ),
+    ) as { steps: { result: string; noRowReread?: unknown }[] };
+    expect(report.steps[0]).toMatchObject({
+      result: 'no-row',
+      noRowReread: { widenedDays: 1, filterMatched: true },
+    });
+    expect(
+      await h.store.read((tx) =>
+        tx.instagramContext.get(h.fixture.items[0]!.id),
+      ),
+    ).toMatchObject({ confirmedBy: 'post', ownerCheck: 'matched-export' });
+  } finally {
+    await h.close();
+  }
+});
+test("B2.4 a canary keeps today's no-row and never re-reads", async () => {
+  const h = await harness('no-row', 1);
+  try {
+    // Expected stop: the canary's own check, with code no-row and one step.
+    const result = await h.start(true);
+    expect(result).toMatchObject({ code: 'CANARY_CHECK_FAILED' });
+    expect((await h.store.browserJournal()).attempts.at(-1)).toMatchObject({
+      state: 'not-listed',
+      code: 'no-row',
+    });
+  } finally {
+    await h.close();
+  }
+});
+test('B2.3 an image-only list row is counted by closed class in the step report and matches nothing', async () => {
+  const h = await harness('empty-image-buttons', 2);
+  await fullRunReady(h);
+  try {
+    await h.start('no-canary');
+    const run = (await h.store.browserJournal()).runs.find(
+      (run) => run.runId !== 'generated-prior-canary',
+    )!;
+    const text = await readFile(
+      join(h.directory, 'context', 'instagram', `canary-${run.runId}.json`),
+      'utf8',
+    );
+    const report = JSON.parse(text) as {
+      steps: {
+        textlessRows?: {
+          rows: number;
+          classes: Record<string, number>;
+          observationFailed: boolean;
+        };
+      }[];
+    };
+    // Expected: the generated decoration row counts as one image row.
+    const counted = report.steps.find((step) => step.textlessRows);
+    expect(counted?.textlessRows).toMatchObject({
+      observationFailed: false,
+    });
+    expect(counted!.textlessRows!.classes['image']).toBeGreaterThanOrEqual(1);
+    // Counts only: no generated text or address enters the report.
+    expect(text).not.toContain(h.fixture.items[0]!.text);
+  } finally {
+    await h.close();
+  }
+});
+test('B2.2 a full main run confirms a renamed post account on the post as account-differs and never through the list', async () => {
+  const h = await harness('renamed', 2);
+  await fullRunReady(h);
+  try {
+    // Expected settlement: confirmed, ownerCheck account-differs.
+    expect(await h.start('no-canary'), h.notices.join('')).toMatchObject({
+      completed: 1,
+      endReason: 'done',
+    });
+    expect(
+      await h.store.read((tx) =>
+        tx.instagramContext.get(h.fixture.items[0]!.id),
+      ),
+    ).toMatchObject({
+      confirmedBy: 'post',
+      ownerCheck: 'account-differs',
+      post: { owner: IG_FIXTURE.other.username },
+    });
   } finally {
     await h.close();
   }

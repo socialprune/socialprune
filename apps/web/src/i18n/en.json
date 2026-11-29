@@ -454,7 +454,7 @@
   "clicklist.noticeInstagram": "SocialPrune does nothing on Instagram. You find and delete each comment yourself. The list only records your result.",
   "clicklist.instagramFindByDay": "No link is known for this comment. In Instagram, open Your activity, then Comments, and filter by this day.",
   "clicklist.notVisibleGroup": "No longer visible on Instagram, done",
-  "clicklist.notVisibleCount": "{count, plural, one {# comment is} other {# comments are}} no longer visible on Instagram and count as done. They stay listed below so you can look once.",
+  "clicklist.notVisibleCount": "{count, plural, one {# comment is no longer visible on Instagram and counts as done. It stays} other {# comments are no longer visible on Instagram and count as done. They stay}} listed below so you can look once.",
   "clicklist.notVisibleHint": "Your filtered comments list showed no matching row around {day}. To look once, open Your activity, then Comments, and filter by this day.",
   "clicklist.deletePost": "Delete post",
   "clicklist.undoRepost": "Undo repost",

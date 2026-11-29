@@ -454,7 +454,7 @@
   "clicklist.noticeInstagram": "SocialPrune macht nichts auf Instagram. Du findest und löschst jeden Kommentar selbst. Die Liste vermerkt nur dein Ergebnis.",
   "clicklist.instagramFindByDay": "Für diesen Kommentar ist kein Link bekannt. Öffne in Instagram deine Aktivität (Your activity), dann die Kommentare (Comments), und filtere nach diesem Tag.",
   "clicklist.notVisibleGroup": "Bei Instagram nicht mehr sichtbar, erledigt",
-  "clicklist.notVisibleCount": "{count, plural, one {# Kommentar ist} other {# Kommentare sind}} bei Instagram nicht mehr sichtbar und {count, plural, one {zählt} other {zählen}} als erledigt. Sie stehen unten, damit du einmal nachsehen kannst.",
+  "clicklist.notVisibleCount": "{count, plural, one {# Kommentar ist bei Instagram nicht mehr sichtbar und zählt als erledigt. Er steht} other {# Kommentare sind bei Instagram nicht mehr sichtbar und zählen als erledigt. Sie stehen}} unten, damit du einmal nachsehen kannst.",
   "clicklist.notVisibleHint": "Deine gefilterte Kommentarliste zeigte um den {day} keine passende Zeile. Zum Nachsehen öffne in Instagram deine Aktivität (Your activity), dann die Kommentare (Comments), und filtere nach diesem Tag.",
   "clicklist.deletePost": "Beitrag löschen",
   "clicklist.undoRepost": "Repost zurücknehmen",

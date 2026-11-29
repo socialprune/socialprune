@@ -1,0 +1,103 @@
+import type { Item } from '@socialprune/core';
+import { listPage } from './pages.ts';
+
+/**
+ * B1 (the maintainer's decision of 2026-11-24 13:44 local): a generated model
+ * of Instagram's own Your activity > Comments > Select > Delete route, as the
+ * help page "Delete comments you've made on Instagram posts" names it. The
+ * real controls, wording and delete receipt are unmeasured; this fake only
+ * gives the list-deletion driver a page to act on and the cases that must
+ * stop it. Written for the hidden browser proof after AN5; not run yet.
+ */
+export const LIST_DELETE_CASES = [
+  'success',
+  // Selecting the target also selects another row: the read-back must see 2.
+  'two-selected',
+  // The confirmation names two comments although one is selected.
+  'confirmation-two',
+  // The operation answers ok, but the row stays on the re-read day.
+  'not-removed',
+  // The operation removes the target and one more row.
+  'extra-row-removed',
+  // The page sends a second state-changing request on confirm.
+  'state-change',
+  'http-429',
+  'Action Blocked',
+] as const;
+export type ListDeleteCase = (typeof LIST_DELETE_CASES)[number];
+/** The generated delete operation the request guard may admit. */
+export const LIST_DELETE_PATH = '/api/v1/web/comments/bulk_delete/';
+
+const json = (value: unknown) =>
+  JSON.stringify(value).replaceAll('<', '\\u003c');
+
+/**
+ * The comments list without the removed rows, with a Select mode whose row
+ * checkboxes, Delete button and confirmation dialog act through one POST to
+ * `LIST_DELETE_PATH`. The reading pass's own date filter stays unchanged, so
+ * the driver can filter the day before and after the deletion.
+ */
+export function listDeletionPage(
+  items: readonly Item[],
+  removed: ReadonlySet<number>,
+  scenario: ListDeleteCase,
+  zoneHours: number,
+): string {
+  const remaining = items
+    .map((item, index) => ({ item, index }))
+    .filter(({ index }) => !removed.has(index));
+  const html = listPage(
+    remaining.map(({ item }) => item),
+    'success',
+    zoneHours,
+  );
+  const entries = remaining.map(({ item, index }) => ({
+    index,
+    text: item.text,
+  }));
+  const script = `<script>(()=>{
+const entries=${json(entries)},scenario=${json(scenario)},path=${json(LIST_DELETE_PATH)};
+const list=document.getElementById('list');
+const select=[...document.querySelectorAll('main>button')].find(button=>button.textContent==='Select');
+const selected=new Set();let selecting=false;
+const del=document.createElement('button');del.textContent='Delete';del.disabled=true;del.hidden=true;select.after(del);
+function label(){del.textContent=selected.size?'Delete ('+selected.size+')':'Delete';del.disabled=!selected.size}
+function toggle(box){const on=box.getAttribute('aria-checked')!=='true';box.setAttribute('aria-checked',String(on));const index=box.dataset.generatedIndex;if(on)selected.add(index);else selected.delete(index);label()}
+function decorate(){if(!selecting)return;for(const node of list.querySelectorAll(':scope>[role=button]')){if(node.querySelector('[role=checkbox]'))continue;const entry=entries.find(entry=>node.textContent.includes(entry.text));const box=document.createElement('div');box.setAttribute('role','checkbox');box.setAttribute('aria-checked','false');box.setAttribute('aria-label','Select comment');box.dataset.generatedIndex=entry?String(entry.index):'';box.onclick=event=>{event.preventDefault();event.stopPropagation();mutate(()=>{toggle(box);if(scenario==='two-selected'){const other=[...list.querySelectorAll('[role=checkbox]')].find(other=>other!==box&&other.getAttribute('aria-checked')!=='true');if(other)toggle(other)}})};node.prepend(box)}}
+new MutationObserver(()=>{if(selecting)mutate(decorate)}).observe(list,{childList:true});
+select.onclick=()=>mutate(()=>{selecting=!selecting;select.textContent=selecting?'Cancel':'Select';del.hidden=!selecting;if(!selecting){for(const box of list.querySelectorAll('[role=checkbox]'))box.remove();selected.clear();label()}decorate()});
+del.onclick=()=>mutate(()=>{if(!selected.size)return;const named=scenario==='confirmation-two'?selected.size+1:selected.size;const dialog=document.createElement('div');dialog.setAttribute('role','dialog');const title=document.createElement('h2');title.textContent='Delete '+named+' comment'+(named===1?'':'s')+'?';const confirm=document.createElement('button');confirm.textContent='Delete';const cancel=document.createElement('button');cancel.textContent='Cancel';dialog.append(title,confirm,cancel);document.body.append(dialog);
+cancel.onclick=()=>mutate(()=>dialog.remove());
+confirm.onclick=async()=>{const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({indices:[...selected]})});if(scenario==='state-change')fetch('/api/v1/media/like/',{method:'POST'}).catch(()=>{});const body=await response.json().catch(()=>({}));mutate(()=>{dialog.remove();if(body.status==='ok'){const status=document.createElement('div');status.setAttribute('role','status');status.textContent='Comment deleted';document.body.append(status)}else if(scenario==='Action Blocked'){const message=document.createElement('h2');message.setAttribute('role','alert');message.textContent='Action Blocked';document.body.append(message)}else{const message=document.createElement('h2');message.textContent='Something went wrong';document.body.append(message)}})}});
+})();</script>`;
+  return html.replace(/<\/body><\/html>$/u, `${script}</body></html>`);
+}
+
+/**
+ * The server's answer to one generated list delete request: which indices
+ * leave the list and what the operation answers.
+ */
+export function listDeletionAnswer(
+  scenario: ListDeleteCase,
+  indices: readonly number[],
+  itemCount: number,
+): { status: number; body: { status: string }; remove: number[] } {
+  if (scenario === 'http-429')
+    return { status: 429, body: { status: 'fail' }, remove: [] };
+  if (scenario === 'Action Blocked')
+    return { status: 200, body: { status: 'fail' }, remove: [] };
+  const valid = indices.filter(
+    (index) => Number.isInteger(index) && index >= 0 && index < itemCount,
+  );
+  if (scenario === 'not-removed')
+    return { status: 200, body: { status: 'ok' }, remove: [] };
+  if (scenario === 'extra-row-removed') {
+    const extra = valid.length ? (valid[0]! + 1) % itemCount : -1;
+    return {
+      status: 200,
+      body: { status: 'ok' },
+      remove: extra >= 0 ? [...valid, extra] : valid,
+    };
+  }
+  return { status: 200, body: { status: 'ok' }, remove: valid };
+}

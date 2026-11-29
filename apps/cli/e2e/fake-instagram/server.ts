@@ -13,6 +13,12 @@ import type { ListProbeCase } from './list-probe-page.ts';
 import { rowShapePage, replyShapePage } from './realshape-page.ts';
 import type { RowShapeCase, ReplyShapeCase } from './realshape-page.ts';
 import type { DeleteCase } from './delete-page.ts';
+import {
+  LIST_DELETE_PATH,
+  listDeletionAnswer,
+  listDeletionPage,
+} from './list-delete-page.ts';
+import type { ListDeleteCase } from './list-delete-page.ts';
 
 export type SoleCommentSet =
   | 'no-count'
@@ -140,6 +146,10 @@ export async function fakeInstagram(port: number, items: readonly Item[]) {
   let listDecoration: 'caption' | 'comment' | 'dialog' | undefined;
   const deletedComments = new Set<string>();
   const deleteAttempts: string[] = [];
+  // B1: the generated list deletion route; unset keeps every existing case.
+  let listDeletion: ListDeleteCase | undefined;
+  const listRemoved = new Set<number>();
+  const listDeleteAttempts: number[][] = [];
   let listFreshness:
     | 'retained'
     | 'sibling'
@@ -213,6 +223,34 @@ export async function fakeInstagram(port: number, items: readonly Item[]) {
             JSON.stringify(
               deletion === 'extra-field' ? { status, x: 1 } : { status },
             ),
+          );
+          return;
+        }
+      }
+      if (listDeletion) {
+        if (path === LIST_DELETE_PATH && request.method === 'POST') {
+          let text = '';
+          for await (const part of request) text += String(part);
+          const indices = (
+            (JSON.parse(text || '{}') as { indices?: unknown[] }).indices ?? []
+          ).map(Number);
+          listDeleteAttempts.push(indices);
+          const answer = listDeletionAnswer(
+            listDeletion,
+            indices,
+            items.length,
+          );
+          for (const index of answer.remove) listRemoved.add(index);
+          response.writeHead(answer.status, {
+            'Content-Type': 'application/json',
+          });
+          response.end(JSON.stringify(answer.body));
+          return;
+        }
+        if (path === '/your_activity/interactions/comments') {
+          response.setHeader('Content-Type', 'text/html');
+          response.end(
+            listDeletionPage(items, listRemoved, listDeletion, zone),
           );
           return;
         }
@@ -912,6 +950,12 @@ export async function fakeInstagram(port: number, items: readonly Item[]) {
     deletionCase(value: DeleteCase) {
       deletion = value;
     },
+    /** B1: serve the generated list deletion route; written, not run yet. */
+    listDeletionCase(value: ListDeleteCase) {
+      listDeletion = value;
+    },
+    listDeleteAttempts,
+    listRemoved,
     decorateList(value: 'caption' | 'comment' | 'dialog') {
       listDecoration = value;
     },

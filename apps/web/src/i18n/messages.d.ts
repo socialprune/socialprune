@@ -70,6 +70,9 @@ declare global {
     'clicklist.instagram': Record<never, never>;
     'clicklist.instagramFindByDay': Record<never, never>;
     'clicklist.measured': { count: number; minutes: number; seconds: number };
+    'clicklist.notVisibleCount': { count: number };
+    'clicklist.notVisibleGroup': Record<never, never>;
+    'clicklist.notVisibleHint': { day: string };
     'clicklist.noticeInstagram': Record<never, never>;
     'clicklist.noticeX': Record<never, never>;
     'clicklist.owner': { owner: string };

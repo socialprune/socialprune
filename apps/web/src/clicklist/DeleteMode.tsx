@@ -201,7 +201,10 @@ export function DeleteMode({
     : platform === 'x'
       ? platformLink(entry.url)
       : instagramPostLink(entry.url);
-  const completed = list ? list.counts.deletedByYou + list.counts.skipped : 0;
+  // B2.4: comments Instagram no longer shows count as done.
+  const completed = list
+    ? list.counts.deletedByYou + list.counts.skipped + list.counts.notVisible
+    : 0;
   return (
     <section data-testid="delete-mode">
       <div className={styles.layout}>
@@ -352,10 +355,13 @@ export function DeleteMode({
                     : 'instagram-find-by-day'
                 }
               >
-                {t(
-                  entry.platformState === 'not-visible'
-                    ? 'desktop.token.not-visible'
-                    : 'clicklist.instagramFindByDay',
+                {entry.platformState === 'not-visible' ? (
+                  <>
+                    <strong>{t('clicklist.notVisibleGroup')}</strong>{' '}
+                    {t('clicklist.notVisibleHint', { day: entry.day ?? '' })}
+                  </>
+                ) : (
+                  t('clicklist.instagramFindByDay')
                 )}
               </p>
             )}

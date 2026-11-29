@@ -40,6 +40,12 @@ export const ClickListCountsSchema = z.strictObject({
   deletedByYou: count,
   skipped: count,
   left: count,
+  /**
+   * B2.4 (parent review of 2026-11-29): open comments Instagram no longer
+   * shows. They count as done, not as left, and stay listed in their own
+   * group so the person can look once.
+   */
+  notVisible: count,
 });
 export const ClickListSummarySchema = z.strictObject({
   listId: id,

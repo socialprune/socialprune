@@ -18,6 +18,10 @@ import { estimateMinutes, OutcomePace } from './pace.ts';
 import styles from './ClickList.module.css';
 import { TimeZone } from '../settings/TimeZone.tsx';
 
+/** B2.4: an open comment Instagram no longer shows; listed in its own group. */
+function notVisibleOpen(entry: ClickListEntry | undefined): boolean {
+  return entry?.platformState === 'not-visible' && entry.outcome === 'unknown';
+}
 const actionMessage = {
   delete: 'clicklist.deletePost',
   'undo-repost': 'clicklist.undoRepost',
@@ -265,6 +269,13 @@ export function ClickList({
               left: summary.counts.left,
             })}
           </p>
+          {platform === 'instagram' && summary.counts.notVisible > 0 && (
+            <p data-testid="instagram-not-visible-count">
+              {t('clicklist.notVisibleCount', {
+                count: summary.counts.notVisible,
+              })}
+            </p>
+          )}
           {platform === 'instagram' && (
             <>
               <p>
@@ -437,6 +448,17 @@ export function ClickList({
                   }}
                 >
                   {platform === 'instagram' &&
+                    notVisibleOpen(entry) &&
+                    !notVisibleOpen(entries[index - 1]) && (
+                      <h2
+                        className={styles.day}
+                        data-testid="instagram-not-visible-group"
+                      >
+                        {t('clicklist.notVisibleGroup')}
+                      </h2>
+                    )}
+                  {platform === 'instagram' &&
+                    !notVisibleOpen(entry) &&
                     (index === 0 || entries[index - 1]?.day !== entry.day) && (
                       <>
                         <h2 className={styles.day}>{entry.day}</h2>
@@ -489,7 +511,9 @@ export function ClickList({
                         </a>
                       ) : entry.platformState === 'not-visible' ? (
                         <p data-testid="instagram-not-visible">
-                          {t('desktop.token.not-visible')}
+                          {t('clicklist.notVisibleHint', {
+                            day: entry.day ?? '',
+                          })}
                         </p>
                       ) : (
                         <p data-testid="instagram-find-by-day">

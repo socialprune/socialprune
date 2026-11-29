@@ -153,7 +153,7 @@ test('shared click-list requests have worker/HTTP parity, reject unknown types a
     timeZoneSource: 'flag',
     revision: 0,
     total: 0,
-    counts: { deletedByYou: 0, skipped: 0, left: 0 },
+    counts: { deletedByYou: 0, skipped: 0, left: 0, notVisible: 0 },
   };
   expect(
     WorkspaceReplySchema.safeParse({
@@ -262,7 +262,7 @@ test('X click list contains only delete decisions in risk/date/id order with ada
     });
     expect(opened).toMatchObject({
       total: 4,
-      counts: { deletedByYou: 0, skipped: 0, left: 4 },
+      counts: { deletedByYou: 0, skipped: 0, left: 4, notVisible: 0 },
       timeZone: 'UTC',
       timeZoneSource: 'flag',
     });
@@ -458,10 +458,17 @@ test('B4.2 and B2.4 a reading settlement gives an opened-post link or a not-visi
   const store = createMemoryStore(new MemoryStoreBacking(workspace));
   try {
     const service = await clickList(store);
-    await service.open({
+    const summary = await service.open({
       listId: 'b42',
       accountKey: opened.account.key,
       systemTimeZone: 'UTC',
+    });
+    // Parent review of 2026-11-29: not-visible counts as done, not as left.
+    expect(summary.counts).toEqual({
+      deletedByYou: 0,
+      skipped: 0,
+      left: 1,
+      notVisible: 1,
     });
     const entries = (
       await service.window({ listId: 'b42', offset: 0, limit: 200 })
@@ -477,6 +484,28 @@ test('B4.2 and B2.4 a reading settlement gives an opened-post link or a not-visi
   } finally {
     await store.close();
   }
+});
+test('B2.4 open not-visible comments follow the others in their own group, in order', async () => {
+  const { groupNotVisible } = await import('./clicklist.ts');
+  const entry = (
+    itemId: string,
+    notVisible: boolean,
+    outcome: 'unknown' | 'skipped' = 'unknown',
+  ) =>
+    ({
+      itemId,
+      outcome,
+      ...(notVisible ? { platformState: 'not-visible' } : {}),
+    }) as unknown as Parameters<typeof groupNotVisible>[0][number];
+  expect(
+    groupNotVisible([
+      entry('a', true),
+      entry('b', false),
+      entry('c', true, 'skipped'),
+      entry('d', true),
+      entry('e', false),
+    ]).map((value) => value.itemId),
+  ).toEqual(['b', 'c', 'e', 'a', 'd']);
 });
 test('B4 the observed link uses only the closed post-route resolver and never a comment permalink', async () => {
   const { observedPostUrl } = await import('./clicklist.ts');
@@ -526,7 +555,7 @@ test('outcomes and undo from a second review service appear on the next list win
       limit: 200,
     });
     expect(window).toMatchObject({
-      counts: { deletedByYou: 1, skipped: 1, left: 1 },
+      counts: { deletedByYou: 1, skipped: 1, left: 1, notVisible: 0 },
     });
     expect(
       window.entries.map((entry) => [entry.itemId, entry.outcome]),
@@ -542,7 +571,7 @@ test('outcomes and undo from a second review service appear on the next list win
       limit: 200,
     });
     expect(window).toMatchObject({
-      counts: { deletedByYou: 1, skipped: 0, left: 2 },
+      counts: { deletedByYou: 1, skipped: 0, left: 2, notVisible: 0 },
     });
     expect(
       window.entries.find((entry) => entry.itemId === 'x:2')?.outcome,
@@ -910,7 +939,7 @@ test('a same-engine human decision updates via without a new event scan and empt
     });
     expect(empty).toMatchObject({
       total: 0,
-      counts: { deletedByYou: 0, skipped: 0, left: 0 },
+      counts: { deletedByYou: 0, skipped: 0, left: 0, notVisible: 0 },
     });
     const json: unknown = JSON.parse(
       new TextDecoder().decode(
@@ -1008,7 +1037,7 @@ test('a commit after the item-read snapshot is detected before a list window is 
     });
     expect(window).toMatchObject({
       revision: 1,
-      counts: { skipped: 1, deletedByYou: 0, left: 0 },
+      counts: { skipped: 1, deletedByYou: 0, left: 0, notVisible: 0 },
     });
     expect(window.entries[0]?.outcome).toBe('skipped');
   } finally {

@@ -88,6 +88,18 @@ function csvField(value: string | null): string {
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[,"\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
+/**
+ * B2.4: within one window, open comments Instagram no longer shows follow
+ * the others as their own group; each part keeps its order. Comments the
+ * person already decided stay in place.
+ */
+export function groupNotVisible(
+  entries: readonly ClickListEntry[],
+): ClickListEntry[] {
+  const gone = (entry: ClickListEntry) =>
+    entry.platformState === 'not-visible' && entry.outcome === 'unknown';
+  return [...entries.filter((entry) => !gone(entry)), ...entries.filter(gone)];
+}
 function csvRecord(summary: ClickListSummary, entry: ClickListEntry): string {
   return (
     [
@@ -236,6 +248,32 @@ export class ClickListService {
         1,
       ).revision;
       if (revision !== snapshot.revision) continue;
+      const notVisible = await this.store.read(async (tx) => {
+        // B2.4: open marked comments whose latest reading settlement is
+        // not-visible; counted as done and listed in their own group.
+        const latest = new Map<string, BrowserAttempt>();
+        for await (const attempt of tx.browserAttempts.iterate())
+          if (
+            attempt.action === 'confirm-comment' &&
+            attempt.settles !== null &&
+            attempt.itemId?.startsWith('instagram:') &&
+            attempt.seq > (latest.get(attempt.itemId)?.seq ?? 0)
+          )
+            latest.set(attempt.itemId, attempt);
+        let count = 0;
+        for (const [itemId, attempt] of latest) {
+          if (attempt.code !== 'not-visible') continue;
+          const state = await tx.state.get(itemId);
+          const stored = await tx.items.get(itemId);
+          if (
+            stored?.item.account.key === list.accountKey &&
+            state?.decision === 'delete' &&
+            state.outcome === 'unknown'
+          )
+            count++;
+        }
+        return count;
+      });
       list.summary = {
         listId: list.listId,
         accountKey: list.accountKey,
@@ -246,7 +284,8 @@ export class ClickListService {
         counts: {
           deletedByYou: result.counts.outcomes['deleted-by-user'],
           skipped: result.counts.outcomes.skipped,
-          left: result.counts.outcomes.unknown,
+          left: Math.max(0, result.counts.outcomes.unknown - notVisible),
+          notVisible,
         },
       };
       return list.summary;
@@ -363,7 +402,7 @@ export class ClickListService {
             ...summary,
             counts: { ...summary.counts },
             offset: input.offset,
-            entries,
+            entries: groupNotVisible(entries),
           };
         });
         if (result) {

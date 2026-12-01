@@ -43,7 +43,11 @@ async function generatedRun(
     delete workspace.instagramContext![1]!.replies;
     delete workspace.instagramContext![2]!.likes;
     delete workspace.instagramContext![2]!.replies;
-    workspace.instagramContext![3]!.replies = {
+    // Rev1 (hidden run 2856): since 3df67be the generated comments run
+    // newest first, so generated-4 is the oldest planned row and the canary.
+    // The capped reply set moves from index 3 to that row, so the canary is
+    // still the archived capped comment this case is about. Before: index 3.
+    workspace.instagramContext![4]!.replies = {
       entries: [],
       capped: true,
       moreCount: 1,
@@ -298,14 +302,14 @@ test('DEL-ARCHIV-1 headless generated browser sends only an archived capped comm
     true,
   );
   expect(result).toMatchObject({ completed: 1, endReason: 'canary' });
-  expect(attempts).toEqual(['191919191919191922']);
+  expect(attempts).toEqual(['191919191919191923']);
   expect(
     journal.attempts
       .filter((attempt) => attempt.action === 'delete-comment')
       .map((attempt) => attempt.itemId),
-  ).toEqual(['instagram:generated-3', 'instagram:generated-3']);
+  ).toEqual(['instagram:generated-4', 'instagram:generated-4']);
   expect(nextPlan.rows.map((row) => row.item.id)).toEqual([
-    'instagram:generated-4',
+    'instagram:generated-3',
   ]);
   expect(nextPlan.archiveMissing).toEqual({ likes: 1, replies: 1, both: 1 });
 });

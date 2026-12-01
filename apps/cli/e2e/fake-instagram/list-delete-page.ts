@@ -29,6 +29,16 @@ export type ListDeleteCase = (typeof LIST_DELETE_CASES)[number];
 /** The generated delete operation the request guard may admit. */
 export const LIST_DELETE_PATH = LIST_DELETE_REQUEST.path;
 
+/**
+ * B1 rev2 (hidden run 2857): the row checkbox was an empty div with no size,
+ * so it had an empty bounding box. The driver presses only a control that is
+ * exactly one and visible, and Playwright counts an empty box as not
+ * visible, so every run stopped INSTAGRAM_SHAPE_CHANGED at the row select,
+ * before any request. A person clicks a visible selection circle on the real
+ * page; the fake now gives its checkbox that visible size.
+ */
+export const LIST_CHECKBOX_STYLE =
+  'display:inline-block;width:20px;height:20px;border:1px solid #888;border-radius:50%;flex:none';
 const json = (value: unknown) =>
   JSON.stringify(value).replaceAll('<', '\\u003c');
 
@@ -69,7 +79,7 @@ const selected=new Set();let selecting=false;
 const del=document.createElement('button');del.textContent='Delete';del.disabled=true;del.hidden=true;select.after(del);
 function label(){del.textContent=selected.size?'Delete ('+selected.size+')':'Delete';del.disabled=!selected.size}
 function toggle(box){const on=box.getAttribute('aria-checked')!=='true';box.setAttribute('aria-checked',String(on));const index=box.dataset.generatedIndex;if(on)selected.add(index);else selected.delete(index);label()}
-function decorate(){if(!selecting)return;for(const node of list.querySelectorAll(':scope>[role=button]')){if(node.querySelector('[role=checkbox]'))continue;const entry=entries.find(entry=>node.textContent.includes(entry.text));const box=document.createElement('div');box.setAttribute('role','checkbox');box.setAttribute('aria-checked','false');box.setAttribute('aria-label','Select comment');box.dataset.generatedIndex=entry?String(entry.index):'';box.onclick=event=>{event.preventDefault();event.stopPropagation();mutate(()=>{toggle(box);if(scenario==='two-selected'){const other=[...list.querySelectorAll('[role=checkbox]')].find(other=>other!==box&&other.getAttribute('aria-checked')!=='true');if(other)toggle(other)}})};node.prepend(box)}}
+function decorate(){if(!selecting)return;for(const node of list.querySelectorAll(':scope>[role=button]')){if(node.querySelector('[role=checkbox]'))continue;const entry=entries.find(entry=>node.textContent.includes(entry.text));const box=document.createElement('div');box.setAttribute('role','checkbox');box.setAttribute('aria-checked','false');box.setAttribute('aria-label','Select comment');box.style.cssText=${json(LIST_CHECKBOX_STYLE)};box.dataset.generatedIndex=entry?String(entry.index):'';box.onclick=event=>{event.preventDefault();event.stopPropagation();mutate(()=>{toggle(box);if(scenario==='two-selected'){const other=[...list.querySelectorAll('[role=checkbox]')].find(other=>other!==box&&other.getAttribute('aria-checked')!=='true');if(other)toggle(other)}})};node.prepend(box)}}
 new MutationObserver(()=>{if(selecting)mutate(decorate)}).observe(list,{childList:true});
 select.onclick=()=>mutate(()=>{selecting=!selecting;select.textContent=selecting?'Cancel':'Select';del.hidden=!selecting;if(!selecting){for(const box of list.querySelectorAll('[role=checkbox]'))box.remove();selected.clear();label()}decorate()});
 del.onclick=()=>mutate(()=>{if(!selected.size)return;const named=scenario==='confirmation-two'?selected.size+1:selected.size;const dialog=document.createElement('div');dialog.setAttribute('role','dialog');const title=document.createElement('h2');title.textContent='Delete '+named+' comment'+(named===1?'':'s')+'?';const confirm=document.createElement('button');confirm.textContent='Delete';const cancel=document.createElement('button');cancel.textContent='Cancel';dialog.append(title,confirm,cancel);document.body.append(dialog);

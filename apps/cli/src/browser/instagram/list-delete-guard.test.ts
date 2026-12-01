@@ -143,6 +143,30 @@ test.each([
     }
   },
 );
+test('B1 rev2 the generated row checkbox has a visible size, so the driver can press it', async () => {
+  const { items } = await instagramFixture(3);
+  const html = listDeletionPage(items, new Set(), 'success', 0);
+  // The one statement that creates the checkbox, up to where it is inserted.
+  const created =
+    /const box=document\.createElement\('div'\);([^]*?)node\.prepend\(box\)/u.exec(
+      html,
+    )?.[1];
+  expect(created).toBeDefined();
+  expect(created).toContain("box.setAttribute('role','checkbox')");
+  // An empty div with no size has an empty bounding box, which Playwright
+  // treats as not visible; the driver's control() then refuses the row
+  // select with INSTAGRAM_SHAPE_CHANGED, as in hidden run 2857.
+  const style = /box\.style\.cssText=("[^"]*")/u.exec(created!)?.[1];
+  expect(style, 'the checkbox sets no size').toBeDefined();
+  const css = JSON.parse(style!) as string;
+  for (const [property, pattern] of [
+    ['width', /(?:^|;)width:([1-9]\d*)px/u],
+    ['height', /(?:^|;)height:([1-9]\d*)px/u],
+  ] as const)
+    expect(css, property).toMatch(pattern);
+  expect(css).toMatch(/display:inline-block/u);
+  expect(css).not.toMatch(/visibility:hidden|display:none|opacity:0(?![.\d])/u);
+});
 test('B1 rev1 every write the generated list deletion page sends unprompted is one the list mode lets through', async () => {
   const { items } = await instagramFixture(3);
   const html = listDeletionPage(items, new Set(), 'success', 0);

@@ -7,6 +7,7 @@ import type {
   CDPSession,
 } from 'playwright-core';
 import type { BrowserRequest } from '@socialprune/core';
+import { INSTAGRAM_LIST_DELETE_PATH } from '@socialprune/core';
 import {
   ContextStop,
   RuntimeReportSchema,
@@ -345,6 +346,45 @@ export function imageHost(input: string): boolean {
     return false;
   }
 }
+/**
+ * B1 rev1 (hidden run 2856, 2026-12-01): in deletion mode every write that is
+ * not a known read or a post-mode delete aborted the run, so the list mode
+ * stopped as UNEXPECTED_ACTION on the comments list's own read before its
+ * first control. Two more forms pass, both only from the person's comments
+ * list page on the platform origin: the list's bloks read, a POST to
+ * `/async/wbloks/fetch/` whose friendly name ends in `Query`, and the list
+ * delete request, which then still needs the armed capability. The real
+ * list's request shapes are unmeasured; the generated fake models them.
+ */
+export function listModeRequest(input: {
+  method: string;
+  pathname: string;
+  operation: string | null;
+  pageUrl: string;
+  origin: string;
+}): 'read' | 'delete' | null {
+  let page: URL;
+  try {
+    page = new URL(input.pageUrl);
+  } catch {
+    return null;
+  }
+  if (
+    input.method !== 'POST' ||
+    page.origin !== input.origin ||
+    page.pathname.replace(/\/$/u, '') !== COMMENTS_PATH
+  )
+    return null;
+  if (
+    input.pathname === '/async/wbloks/fetch/' &&
+    input.operation !== null &&
+    input.operation.endsWith('Query') &&
+    !input.operation.endsWith('Mutation')
+  )
+    return 'read';
+  if (input.pathname === INSTAGRAM_LIST_DELETE_PATH) return 'delete';
+  return null;
+}
 export function mutation(
   method: string,
   input: string,
@@ -566,7 +606,22 @@ export async function guardInstagramNetwork(
         /^(?:\/api\/v1)?\/web\/comments\/\d{1,40}\/delete\/\d{1,40}\/$/.test(
           url.pathname,
         );
-      if (!knownRead && !expectedDelete) {
+      // B1 rev1: the list mode's own comments-list read and its one delete
+      // request; the delete still needs the armed single-use capability.
+      let pageUrl = '';
+      try {
+        pageUrl = page.url();
+      } catch {
+        pageUrl = '';
+      }
+      const listMode = listModeRequest({
+        method: request.method(),
+        pathname: url.pathname,
+        operation,
+        pageUrl,
+        origin: url.origin,
+      });
+      if (!knownRead && !expectedDelete && !listMode) {
         const record: BrowserRequest = {
           requestId: crypto.randomUUID(),
           method: request.method(),

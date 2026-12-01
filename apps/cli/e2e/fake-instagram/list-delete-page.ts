@@ -47,10 +47,15 @@ export function listDeletionPage(
   const remaining = items
     .map((item, index) => ({ item, index }))
     .filter(({ index }) => !removed.has(index));
+  // B1 rev1: as the post-mode delete page does, the fake's own event report
+  // POST is removed, because the deletion guard aborts every unknown write.
   const html = listPage(
     remaining.map(({ item }) => item),
     'success',
     zoneHours,
+  ).replaceAll(
+    "fetch('/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(window.events)}).catch(()=>{})",
+    'void 0',
   );
   const entries = remaining.map(({ item, index }) => ({
     index,

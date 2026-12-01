@@ -1,0 +1,179 @@
+import { expect, test, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import type { BrowserContext, Page, Route } from 'playwright-core';
+import {
+  COMMENTS_PATH,
+  guardInstagramNetwork,
+  listModeRequest,
+  mutation,
+} from './network.ts';
+import { InstagramDeletePermission } from './delete-permission.ts';
+import { LIST_DELETE_REQUEST } from './list-delete.ts';
+import { instagramFixture } from '../../../e2e/fake-instagram/fixture.ts';
+import { listDeletionPage } from '../../../e2e/fake-instagram/list-delete-page.ts';
+
+/**
+ * B1 rev1 (hidden run 2856 on 2026-12-01): all nine list-deletion cases ended
+ * UNEXPECTED_ACTION before any list request. In deletion mode the network
+ * guard aborts every write that is not a known read or a post-mode delete,
+ * and the comments list sends its own bloks read (and the generated page its
+ * event report) as POSTs. These tests pin the request forms the list mode
+ * lets through and the fake page's writes.
+ */
+const origin = 'http://127.0.0.1:4875';
+const listPage = origin + COMMENTS_PATH;
+const base = {
+  method: 'POST',
+  pathname: '/async/wbloks/fetch/',
+  operation: 'CommentsQuery',
+  pageUrl: listPage,
+  origin,
+};
+test('B1 rev1 the comments list bloks read and the list delete pass only from the comments list page', () => {
+  expect(listModeRequest(base)).toBe('read');
+  expect(listModeRequest({ ...base, pageUrl: listPage + '/' })).toBe('read');
+  expect(
+    listModeRequest({
+      ...base,
+      pathname: LIST_DELETE_REQUEST.path,
+      operation: null,
+    }),
+  ).toBe('delete');
+  for (const change of [
+    { operation: 'CommentsMutation' },
+    { operation: null },
+    { operation: 'GeneratedQueryMutation' },
+    { method: 'GET' },
+    { pageUrl: origin + '/p/GeneratedCode/' },
+    { pageUrl: 'http://127.0.0.1:4999' + COMMENTS_PATH },
+    { pageUrl: 'not a url' },
+    { pathname: '/api/v1/media/like/', operation: null },
+    { pathname: '/events', operation: null },
+    { pathname: '/api/v1/web/comments/1/delete/2/', operation: null },
+  ])
+    expect(listModeRequest({ ...base, ...change })).toBeNull();
+  // The delete form still counts as a state change, so it passes the guard
+  // only when the armed single-use capability admits it.
+  expect(mutation('POST', origin + LIST_DELETE_REQUEST.path)).toBe(true);
+  expect(
+    mutation('POST', origin + '/async/wbloks/fetch/', 'CommentsQuery'),
+  ).toBe(false);
+});
+test.each([
+  [
+    'the comments list read',
+    COMMENTS_PATH,
+    '/async/wbloks/fetch/',
+    'CommentsQuery',
+    'continue',
+  ],
+  [
+    'a read from a post page',
+    '/p/GeneratedCode/',
+    '/async/wbloks/fetch/',
+    'CommentsQuery',
+    'abort',
+  ],
+  [
+    'an unarmed list delete',
+    COMMENTS_PATH,
+    LIST_DELETE_REQUEST.path,
+    null,
+    'abort',
+  ],
+  [
+    'a like from the comments list',
+    COMMENTS_PATH,
+    '/api/v1/media/like/',
+    null,
+    'abort',
+  ],
+] as const)(
+  'B1 rev1 the deletion-mode guard: %s',
+  async (_name, pagePath, path, operation, expected) => {
+    let routeHandler!: (route: Route) => Promise<void>;
+    const context = Object.assign(new EventEmitter(), {
+      route: (_: string, handler: typeof routeHandler) => {
+        routeHandler = handler;
+        return Promise.resolve();
+      },
+      routeWebSocket: () => Promise.resolve(),
+    });
+    const page = {
+      url: () => 'https://www.instagram.com' + pagePath,
+    } as unknown as Page;
+    const network = await guardInstagramNetwork(
+      context as unknown as BrowserContext,
+      'http://127.0.0.1:4582',
+      () => Promise.resolve(),
+      { platform: () => true, image: () => false },
+      undefined,
+      undefined,
+      () => Promise.resolve(true),
+      new InstagramDeletePermission(),
+      true,
+    );
+    const abort = vi.fn().mockResolvedValue(undefined),
+      proceed = vi.fn().mockResolvedValue(undefined);
+    try {
+      await routeHandler({
+        request: () => ({
+          url: () => `https://www.instagram.com${path}`,
+          method: () => 'POST',
+          headers: () => (operation ? { 'x-fb-friendly-name': operation } : {}),
+          postData: () => '',
+          frame: () => ({ page: () => page, parentFrame: () => null }),
+          resourceType: () => 'fetch',
+          isNavigationRequest: () => false,
+        }),
+        abort,
+        continue: proceed,
+      } as unknown as Route);
+      if (expected === 'continue') {
+        expect(proceed).toHaveBeenCalledOnce();
+        expect(abort).not.toHaveBeenCalled();
+        expect(() => network.check()).not.toThrow();
+      } else {
+        expect(abort).toHaveBeenCalledOnce();
+        expect(proceed).not.toHaveBeenCalled();
+        expect(() => network.check()).toThrow();
+      }
+    } finally {
+      network.dispose();
+    }
+  },
+);
+test('B1 rev1 every write the generated list deletion page sends unprompted is one the list mode lets through', async () => {
+  const { items } = await instagramFixture(3);
+  const html = listDeletionPage(items, new Set(), 'success', 0);
+  const writes = [
+    ...html.matchAll(
+      /fetch\('([^']+)',\{method:'POST'(?:,headers:\{'x-fb-friendly-name':'([A-Za-z]+)'\})?/gu,
+    ),
+  ].map((match) => ({ path: match[1]!, operation: match[2] ?? null }));
+  // The page's own event report is gone, as on the post-mode delete page.
+  expect(writes.map((write) => write.path)).not.toContain('/events');
+  expect(html).not.toContain("fetch('/events'");
+  expect(writes.length).toBeGreaterThan(0);
+  // The like write runs only in the state-change case, which must stop the
+  // run: the guard aborts it as a state change and the list mode refuses it.
+  expect(html).toContain(
+    "if(scenario==='state-change')fetch('/api/v1/media/like/'",
+  );
+  expect(mutation('POST', origin + '/api/v1/media/like/')).toBe(true);
+  for (const write of writes.filter(
+    (write) => write.path !== '/api/v1/media/like/',
+  ))
+    expect(
+      listModeRequest({
+        method: 'POST',
+        pathname: write.path,
+        operation: write.operation,
+        pageUrl: listPage,
+        origin,
+      }),
+      write.path,
+    ).toBe('read');
+  // The scripted delete request uses the modelled list path.
+  expect(html).toContain(JSON.stringify(LIST_DELETE_REQUEST.path));
+});

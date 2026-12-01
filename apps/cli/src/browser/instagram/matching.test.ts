@@ -83,6 +83,29 @@ test('B2.2 a renamed account confirms on the post only with text, username, time
     confirmComment(post('synth_moss', [own(at)]), item(null), handle),
   ).toMatchObject({ state: 'confirmed', ownerCheck: 'not-in-export' });
 });
+test('Rev1 C9: since B2.2 a single consistent other account is no owner refusal; an owner refusal with a differing account needs a disagreeing first profile link', () => {
+  const exported = item('synth_moss');
+  // One owner account, not the exported one, first profile naming it: the
+  // former IG-7 owner case [true, false, true] now confirms (2026-11-24).
+  expect(postOwnerCheck(post('synth_renamed'), exported)).toBe(
+    'account-differs',
+  );
+  // The revised fake `owner` variant: the first profile link names the
+  // exported owner while the owner links name another account.
+  expect(
+    postOwnerCheck(
+      { ...post('synth_renamed'), ownerMatchesProfile: false },
+      exported,
+    ),
+  ).toBeNull();
+  expect(
+    confirmComment(
+      { ...post('synth_renamed', [own(at)]), ownerMatchesProfile: false },
+      exported,
+      handle,
+    ),
+  ).toEqual({ state: 'unconfirmed', code: 'owner' });
+});
 test('B2.1 list confirmation accepts a missing exported owner and refuses a differing one', () => {
   const notShown = { state: 'unconfirmed', code: 'not-shown' } as const;
   const row = { username: handle, text: 'Invented  fern photo comment.' };

@@ -2752,11 +2752,36 @@ test.each(['account', 'language', 'extension', 'http-429'] as const)(
             String(attempt.state) === 'confirmed',
         ),
       ).toHaveLength(0);
+      // Rev1 (hidden run 2856): language and extension saw 19 here. The
+      // assertion stays; on failure the message now names every settled
+      // code of this run and each step's result and closed decision values.
+      const structure = JSON.parse(
+        await readFile(
+          join(h.directory, 'context', 'instagram', `canary-${run.runId}.json`),
+          'utf8',
+        ),
+      ) as {
+        steps: {
+          result?: string;
+          noRowReread?: unknown;
+          listTimeout?: { imageOnlyDecision?: { outcome?: string } };
+        }[];
+      };
       expect(
         journal.attempts.filter(
           (attempt) =>
             attempt.runId === run.runId && attempt.code === 'list-image-only',
         ),
+        JSON.stringify({
+          codes: journal.attempts
+            .filter((attempt) => attempt.runId === run.runId)
+            .map((attempt) => `${attempt.state}:${attempt.code ?? ''}`),
+          steps: structure.steps.map((step) => [
+            step.result ?? null,
+            step.listTimeout?.imageOnlyDecision?.outcome ?? null,
+            step.noRowReread ? 'reread' : null,
+          ]),
+        }),
       ).toHaveLength(20);
     } finally {
       vi.restoreAllMocks();
@@ -8175,8 +8200,14 @@ test.each([
   },
   180000,
 );
+// Rev1 (hidden run 2856): the `owner` row expected firstProfileNamesOwner
+// true. Since B2.2 (the maintainer's decision of 2026-11-24 13:44 local,
+// ADR-028 section 4 rule 2) one consistent other account confirms as
+// account-differs, so an owner refusal with a differing account now needs a
+// first profile link that disagrees; e26dd3d changed the fake `owner`
+// variant accordingly. Former row: ['owner', true, false, true].
 test.each([
-  ['owner', true, false, true],
+  ['owner', true, false, false],
   ['collaboration', false, true, true],
   ['owner-first-profile', true, true, false],
 ] as const)(

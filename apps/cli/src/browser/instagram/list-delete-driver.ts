@@ -22,9 +22,9 @@ import type { RowReadCounts } from './selectors.ts';
  * deletion driver. It reads the page and presses only the closed controls of
  * `LIST_DELETE_CONTROLS`; every decision comes from `list-delete.ts`.
  *
- * NOT YET RUN IN ANY BROWSER, not even against the generated fake route
- * (`e2e/fake-instagram/list-delete-page.ts`). The deletion runner calls it
- * for list rows. Instagram's real Select controls, checkbox markup,
+ * Hidden run 2857 (2026-12-01) reached its row select on the generated fake
+ * route and stopped there; nothing after that point has run in a browser.
+ * The deletion runner calls it for list rows. Instagram's real Select controls, checkbox markup,
  * confirmation wording and receipt are unmeasured.
  */
 export class ListDeleteManualResult extends Error {
@@ -177,6 +177,16 @@ export async function deleteFromList(
   }
   await beforeFinal();
   await press(page, 'confirm-delete', handle, guard);
+  // Rev2: the page closes its confirmation once it has the operation's
+  // answer. Re-reading the day before that would navigate away from a request
+  // still in flight; a dialog that stays open keeps the effect ambiguous.
+  const closed = await dialog
+    .first()
+    .waitFor({ state: 'detached', timeout: deps.responseMs })
+    .then(
+      () => true,
+      () => false,
+    );
   // A notice after the final click keeps the effect ambiguous for the caller.
   await deps.sleep(deps.pace.scrollMs);
   try {
@@ -185,6 +195,7 @@ export async function deleteFromList(
     if (error instanceof InstagramDeleteStop) throw error;
     return 'ambiguous';
   }
+  if (!closed) return 'ambiguous';
   let after: FilteredRead | null = null;
   try {
     after = await filteredDay(page, row, handle, deps, guard, opened);

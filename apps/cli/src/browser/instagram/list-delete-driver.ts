@@ -146,6 +146,8 @@ export async function deleteFromList(
   guard: () => void,
   beforeFinal: () => Promise<void>,
   opened: () => Promise<void> = () => Promise.resolve(),
+  /** Rev3: whether the one admitted request got an accepted answer. */
+  answered: () => Promise<boolean> = () => Promise.resolve(false),
 ): Promise<'deleted' | 'ambiguous'> {
   if (row.context.confirmedBy !== 'list')
     throw new CliError('INSTAGRAM_SHAPE_CHANGED');
@@ -177,37 +179,64 @@ export async function deleteFromList(
   }
   await beforeFinal();
   await press(page, 'confirm-delete', handle, guard);
-  // Rev2: the page closes its confirmation once it has the operation's
-  // answer. Re-reading the day before that would navigate away from a request
-  // still in flight; a dialog that stays open keeps the effect ambiguous.
-  const closed = await dialog
-    .first()
-    .waitFor({ state: 'detached', timeout: deps.responseMs })
-    .then(
-      () => true,
-      () => false,
-    );
+  return settleAfterConfirm({
+    // Rev2: the page closes its confirmation once it has the answer.
+    closed: () =>
+      dialog
+        .first()
+        .waitFor({ state: 'detached', timeout: deps.responseMs })
+        .then(
+          () => true,
+          () => false,
+        ),
+    settle: () => deps.sleep(deps.pace.scrollMs),
+    checkPage: () => checkInstagramDeletePage(page, handle),
+    answered,
+    reread: () => filteredDay(page, row, handle, deps, guard, opened),
+    readBack: (after) =>
+      listDeleteReadBack({
+        before: before.rows,
+        after: after?.rows ?? null,
+        readbackMatched: Boolean(after?.readbackMatched),
+        item: row.item,
+        handle,
+      }),
+  });
+}
+/**
+ * B1 rev3 (hidden run 2868): the order of everything after the confirming
+ * click. The run read the delete request's answer only after the driver had
+ * re-read the day, and that re-read navigates the page; the answer's body
+ * read then raced the navigation, so the success path ended PLATFORM_CHECK
+ * with no deletion while every refusal path stopped anyway. The answer is now
+ * awaited before any navigation, as the post mode does, and without an
+ * accepted answer the day is not re-read and the attempt stays ambiguous.
+ */
+export async function settleAfterConfirm<Read>(steps: {
+  closed(): Promise<boolean>;
+  settle(): Promise<void>;
+  checkPage(): Promise<void>;
+  answered(): Promise<boolean>;
+  reread(): Promise<Read>;
+  readBack(after: Read | null): 'deleted' | 'ambiguous';
+}): Promise<'deleted' | 'ambiguous'> {
+  const closed = await steps.closed();
   // A notice after the final click keeps the effect ambiguous for the caller.
-  await deps.sleep(deps.pace.scrollMs);
+  await steps.settle();
   try {
-    await checkInstagramDeletePage(page, handle);
+    await steps.checkPage();
   } catch (error) {
     if (error instanceof InstagramDeleteStop) throw error;
     return 'ambiguous';
   }
   if (!closed) return 'ambiguous';
-  let after: FilteredRead | null = null;
+  if (!(await steps.answered())) return 'ambiguous';
+  let after: Read | null = null;
   try {
-    after = await filteredDay(page, row, handle, deps, guard, opened);
+    after = await steps.reread();
   } catch (error) {
     if (error instanceof InstagramDeleteStop) throw error;
     after = null;
   }
-  return listDeleteReadBack({
-    before: before.rows,
-    after: after?.rows ?? null,
-    readbackMatched: Boolean(after?.readbackMatched),
-    item: row.item,
-    handle,
-  });
+  return steps.readBack(after);
 }

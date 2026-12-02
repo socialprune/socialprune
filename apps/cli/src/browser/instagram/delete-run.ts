@@ -591,6 +591,7 @@ export async function runInstagramDeletion(
           // inside the journal's sending window. Never run in a browser yet.
           const row = step.row;
           let outcome: 'deleted' | 'ambiguous';
+          let accepted = false;
           try {
             outcome = await (deps.listDelete ?? deleteFromList)(
               page,
@@ -640,6 +641,23 @@ export async function runInstagramDeletion(
                   plan.timeZone,
                 );
               },
+              // Rev3: the answer is read before the day is re-read, because
+              // the re-read navigates the page.
+              async () => {
+                const deadline = performance.now() + deps.responseMs;
+                while (performance.now() < deadline) {
+                  await checkpoint();
+                  const receipt = listPermission.result();
+                  if (receipt) {
+                    accepted = receipt.accepted;
+                    break;
+                  }
+                  await pause(100);
+                }
+                await network?.flush();
+                await checkpoint();
+                return accepted;
+              },
             );
           } catch (caught) {
             // No row or several rows on the day: nothing was sent, the
@@ -649,18 +667,6 @@ export async function runInstagramDeletion(
               continue;
             }
             throw caught;
-          }
-          const deadline = performance.now() + deps.responseMs;
-          let accepted = false;
-          while (performance.now() < deadline) {
-            await checkpoint();
-            const receipt = listPermission.result();
-            if (receipt && !receipt.accepted) break;
-            if (receipt?.accepted) {
-              accepted = true;
-              break;
-            }
-            await pause(100);
           }
           if (
             listDeleteSettlement({ receiptAccepted: accepted, outcome }) !==

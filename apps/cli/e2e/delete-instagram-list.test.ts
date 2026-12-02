@@ -22,6 +22,7 @@ import { LIST_DELETE_REQUEST } from '../src/browser/instagram/list-delete.ts';
 import { fakeInstagram } from './fake-instagram/server.ts';
 import { instagramDeleteFixture } from './fake-instagram/delete-fixture.ts';
 import type { ListDeleteCase } from './fake-instagram/list-delete-page.ts';
+import { listRunDiagnostic } from './fake-instagram/list-run-diagnostic.ts';
 
 /**
  * B1 (the maintainer's decision of 2026-11-24 13:44 local): `delete
@@ -69,6 +70,19 @@ async function listRun(scenario: ListDeleteCase, afterCanary = false) {
   server.listDeletionCase(scenario);
   let clock = Date.parse('2026-10-25T12:00:00.000Z');
   let plan = await planInstagramDeletion(store, account, new Date(clock));
+  // DIAG-1: the run's own notices, read only for closed tokens and numbers.
+  const notices: string[] = [];
+  let scenarioNow: ListDeleteCase = afterCanary ? 'success' : scenario;
+  const diagnose = () =>
+    listRunDiagnostic({
+      notices,
+      store,
+      root,
+      server,
+      items: workspace.items,
+      targetId: plan.listRows[0]?.item.id ?? null,
+      scenario: scenarioNow,
+    });
   const execute = () =>
     runInstagramDeletion(
       {
@@ -82,7 +96,9 @@ async function listRun(scenario: ListDeleteCase, afterCanary = false) {
         verify: false,
         now: () => new Date(clock),
         signal: new AbortController().signal,
-        notice: () => {},
+        notice: (text) => {
+          notices.push(text);
+        },
       },
       {
         ...productionContext,
@@ -143,7 +159,8 @@ async function listRun(scenario: ListDeleteCase, afterCanary = false) {
     expect(plan.eligibility.listManual['export-edge']).toBe(1);
     if (afterCanary) {
       server.listDeletionCase('success');
-      expect(await execute()).toMatchObject({
+      const canary = await execute();
+      expect(canary, await diagnose()).toMatchObject({
         completed: 1,
         endReason: 'canary',
       });
@@ -151,8 +168,10 @@ async function listRun(scenario: ListDeleteCase, afterCanary = false) {
       plan = await planInstagramDeletion(store, account, new Date(clock));
       expect(plan.listCanary).toBe(false);
       server.listDeletionCase(scenario);
+      scenarioNow = scenario;
     }
     const result = await execute();
+    const diagnostic = await diagnose();
     const journal = await store.browserJournal();
     const reports = join(root, 'context', 'instagram');
     const reportFile = (await readdir(reports))
@@ -161,6 +180,7 @@ async function listRun(scenario: ListDeleteCase, afterCanary = false) {
       .at(-1);
     return {
       result,
+      diagnostic,
       journal,
       deletions: journal.attempts.filter((a) => a.action === 'delete-comment'),
       report: reportFile
@@ -184,10 +204,10 @@ async function listRun(scenario: ListDeleteCase, afterCanary = false) {
   }
 }
 test('B1 success: the watched list canary deletes one row, settles deleted with its list receipt and accepts the list mode only', async () => {
-  const { result, deletions, requests, removed, nextPlan, report } =
+  const { result, diagnostic, deletions, requests, removed, nextPlan, report } =
     await listRun('success');
   // Expected settlement: sending then deleted, both with route list.
-  expect(result).toMatchObject({
+  expect(result, diagnostic).toMatchObject({
     completed: 1,
     endReason: 'canary',
     code: null,
@@ -209,9 +229,12 @@ test('B1 success: the watched list canary deletes one row, settles deleted with 
   expect(nextPlan).toMatchObject({ listCanary: false, canary: true });
 });
 test('B1 success after an accepted list canary: a main run deletes the remaining list rows', async () => {
-  const { result, deletions, requests } = await listRun('success', true);
+  const { result, diagnostic, deletions, requests } = await listRun(
+    'success',
+    true,
+  );
   // Expected: the canary plus two main-run deletions, all settled deleted.
-  expect(result).toMatchObject({ completed: 2, endReason: 'done' });
+  expect(result, diagnostic).toMatchObject({ completed: 2, endReason: 'done' });
   expect(requests).toHaveLength(3);
   expect(deletions.filter((a) => a.state === 'deleted')).toHaveLength(3);
 });

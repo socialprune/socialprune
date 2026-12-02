@@ -234,27 +234,43 @@ export class HumanInput {
   }
 }
 /**
+ * Whether a point lies in the inner 60 percent of a box on both axes, the
+ * range `targetPoint` draws from. HUMAN1-PRESS (PR #132 context shard 1,
+ * 2026-12-02): the re-read used to accept the whole box, so a control that
+ * moved or resized while the pointer travelled was pressed at fy 0.817.
+ */
+export function insideInner(box: Box, point: Point): boolean {
+  // A drawn edge point comes back as 0.19999999999999987; allow float error.
+  const fx = (point.x - box.x) / box.width,
+    fy = (point.y - box.y) / box.height,
+    e = 1e-9;
+  return (
+    box.width > 0 &&
+    box.height > 0 &&
+    fx >= 0.2 - e &&
+    fx <= 0.8 + e &&
+    fy >= 0.2 - e &&
+    fy <= 0.8 + e
+  );
+}
+/**
  * A bounding-box re-read, then Playwright's own hit-target check at the point
  * (a trial hover, which runs in Playwright's utility world and blocks its own
- * pointer events), never a script in Instagram's page.
+ * pointer events), never a script in Instagram's page. The point must lie in
+ * the inner 60 percent of the box read before the trial and again after it,
+ * right before the press; otherwise the caller draws a new point.
  */
 async function stillHit(locator: Locator, point: Point): Promise<boolean> {
   try {
     const box = await locator.boundingBox({ timeout: 1000 });
-    if (
-      !box ||
-      point.x < box.x ||
-      point.y < box.y ||
-      point.x > box.x + box.width ||
-      point.y > box.y + box.height
-    )
-      return false;
+    if (!box || !insideInner(box, point)) return false;
     await locator.hover({
       trial: true,
       position: { x: point.x - box.x, y: point.y - box.y },
       timeout: 1000,
     });
-    return true;
+    const after = await locator.boundingBox({ timeout: 1000 });
+    return Boolean(after && insideInner(after, point));
   } catch {
     return false;
   }

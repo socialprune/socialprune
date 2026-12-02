@@ -169,6 +169,99 @@ test('HUMAN-1 a covered or moved target tries one new point, then returns false 
   const step = input.beginStep();
   expect(step).toMatchObject({ clicks: 0, fallbacks: 0 });
 });
+test.each([
+  ['0', 0, 1],
+  ['just below 1', 1 - 2 ** -40, -1],
+])(
+  'HUMAN1-PRESS at random %s a box that moved before the press is never pressed outside its inner 60 percent',
+  async (_name, value, direction) => {
+    const moves: { x: number; y: number }[] = [];
+    const page = {
+      mouse: {
+        move: (x: number, y: number) => {
+          moves.push({ x, y });
+          return Promise.resolve();
+        },
+        down: () => Promise.resolve(),
+        up: () => Promise.resolve(),
+      },
+    } as unknown as Page;
+    const input = new HumanInput(
+      () => value,
+      () => Promise.resolve(),
+      () => Promise.resolve(),
+    );
+    // Drawn on box A; the re-read finds the control moved (B): the drawn
+    // point is still inside B but outside its inner 60 percent. From then on
+    // the control stays at B.
+    const drawn = { x: 100, y: 200, width: 120, height: 43 };
+    const moved = {
+      ...drawn,
+      // 5 px on a 43 px control: less than its 8.6 px outer margin, so the
+      // drawn point stays inside the whole box.
+      x: drawn.x + direction * 10,
+      y: drawn.y + direction * 5,
+    };
+    const boxes = [drawn];
+    const locator = {
+      boundingBox: () => Promise.resolve(boxes.shift() ?? moved),
+      hover: vi.fn(() => Promise.resolve()),
+    } as unknown as Locator;
+    const press = vi.fn();
+    const pressed = await input.click(page, locator, press);
+    // The retry draws on B, so the press happens, inside B's inner range.
+    expect(pressed).toBe(true);
+    expect(press).toHaveBeenCalledOnce();
+    const at = moves.at(-1)!;
+    const fx = (at.x - moved.x) / moved.width,
+      fy = (at.y - moved.y) / moved.height;
+    // The e2e bound is 0.19..0.81; the inner range is 0.2..0.8 up to float error.
+    expect({ fx, fy }).toEqual({
+      fx: expect.closeTo(value < 0.5 ? 0.2 : 0.8, 9) as number,
+      fy: expect.closeTo(value < 0.5 ? 0.2 : 0.8, 9) as number,
+    });
+    expect(input.totals).toMatchObject({ clicks: 1, fallbacks: 0 });
+  },
+);
+test('HUMAN1-PRESS a box that keeps moving gives no press and leaves the centre click to the caller', async () => {
+  const { page, calls } = mockPage();
+  const input = new HumanInput(
+    () => 0,
+    () => Promise.resolve(),
+    () => Promise.resolve(),
+  );
+  let shift = 0;
+  const locator = {
+    boundingBox: () => {
+      shift += 10;
+      return Promise.resolve({ x: shift, y: shift, width: 120, height: 43 });
+    },
+    hover: vi.fn(() => Promise.resolve()),
+  } as unknown as Locator;
+  const press = vi.fn();
+  expect(await input.click(page, locator, press)).toBe(false);
+  expect(press).not.toHaveBeenCalled();
+  expect(calls).not.toContain('down');
+  expect(input.totals).toMatchObject({ clicks: 0, fallbacks: 1 });
+});
+test('HUMAN1-PRESS a scroll during the trial check moves the box and draws a new point', async () => {
+  const { page } = mockPage();
+  const input = new HumanInput(
+    () => 0,
+    () => Promise.resolve(),
+    () => Promise.resolve(),
+  );
+  const drawn = { x: 100, y: 200, width: 120, height: 43 };
+  const scrolled = { ...drawn, y: drawn.y + 5 };
+  // Draw, re-read before the trial (unchanged), then the trial scrolls.
+  const boxes = [drawn, drawn];
+  const locator = {
+    boundingBox: () => Promise.resolve(boxes.shift() ?? scrolled),
+    hover: vi.fn(() => Promise.resolve()),
+  } as unknown as Locator;
+  expect(await input.click(page, locator, vi.fn())).toBe(true);
+  expect((locator.hover as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2);
+});
 test('HUMAN-1 a wheel burst is 2 to 5 events of 60 to 180 px after a path onto the column', async () => {
   for (let seed = 1; seed <= 30; seed++) {
     const { page, calls } = mockPage();

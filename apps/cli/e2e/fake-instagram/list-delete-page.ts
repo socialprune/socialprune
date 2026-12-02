@@ -39,6 +39,24 @@ export const LIST_DELETE_PATH = LIST_DELETE_REQUEST.path;
  */
 export const LIST_CHECKBOX_STYLE =
   'display:inline-block;width:20px;height:20px;border:1px solid #888;border-radius:50%;flex:none';
+/**
+ * FAKEFIX-1 (diagnostic run 2893): a row's checkbox took the first entry
+ * whose text the row contained. The generated texts are T, "T Generated 1",
+ * "T Generated 2", so every row mapped to entry 0 and the fake removed a
+ * comment the driver had not selected. A row now maps only to the entry whose
+ * text is exactly the row's comment line, "<username> <text>", and to no
+ * entry when none or several match. The page runs this function's own source.
+ */
+export function checkboxIndex(
+  rowText: string,
+  entries: readonly { index: number; text: string }[],
+  handle: string,
+): string {
+  const line = String(rowText).split('\n')[0];
+  const found = entries.filter((entry) => line === handle + ' ' + entry.text);
+  return found.length === 1 ? String(found[0]?.index) : '';
+}
+export const CHECKBOX_INDEX_SOURCE = checkboxIndex.toString();
 const json = (value: unknown) =>
   JSON.stringify(value).replaceAll('<', '\\u003c');
 
@@ -72,14 +90,15 @@ export function listDeletionPage(
     text: item.text,
   }));
   const script = `<script>(()=>{
-const entries=${json(entries)},scenario=${json(scenario)},path=${json(LIST_DELETE_PATH)};
+const entries=${json(entries)},scenario=${json(scenario)},path=${json(LIST_DELETE_PATH)},handle=${json(items[0]!.account.handle ?? '')};
+${CHECKBOX_INDEX_SOURCE}
 const list=document.getElementById('list');
 const select=[...document.querySelectorAll('main>button')].find(button=>button.textContent==='Select');
 const selected=new Set();let selecting=false;
 const del=document.createElement('button');del.textContent='Delete';del.disabled=true;del.hidden=true;select.after(del);
 function label(){del.textContent=selected.size?'Delete ('+selected.size+')':'Delete';del.disabled=!selected.size}
 function toggle(box){const on=box.getAttribute('aria-checked')!=='true';box.setAttribute('aria-checked',String(on));const index=box.dataset.generatedIndex;if(on)selected.add(index);else selected.delete(index);label()}
-function decorate(){if(!selecting)return;for(const node of list.querySelectorAll(':scope>[role=button]')){if(node.querySelector('[role=checkbox]'))continue;const entry=entries.find(entry=>node.textContent.includes(entry.text));const box=document.createElement('div');box.setAttribute('role','checkbox');box.setAttribute('aria-checked','false');box.setAttribute('aria-label','Select comment');box.style.cssText=${json(LIST_CHECKBOX_STYLE)};box.dataset.generatedIndex=entry?String(entry.index):'';box.onclick=event=>{event.preventDefault();event.stopPropagation();mutate(()=>{toggle(box);if(scenario==='two-selected'){const other=[...list.querySelectorAll('[role=checkbox]')].find(other=>other!==box&&other.getAttribute('aria-checked')!=='true');if(other)toggle(other)}})};node.prepend(box)}}
+function decorate(){if(!selecting)return;for(const node of list.querySelectorAll(':scope>[role=button]')){if(node.querySelector('[role=checkbox]'))continue;const box=document.createElement('div');box.setAttribute('role','checkbox');box.setAttribute('aria-checked','false');box.setAttribute('aria-label','Select comment');box.style.cssText=${json(LIST_CHECKBOX_STYLE)};box.dataset.generatedIndex=checkboxIndex(node.textContent,entries,handle);box.onclick=event=>{event.preventDefault();event.stopPropagation();mutate(()=>{toggle(box);if(scenario==='two-selected'){const other=[...list.querySelectorAll('[role=checkbox]')].find(other=>other!==box&&other.getAttribute('aria-checked')!=='true');if(other)toggle(other)}})};node.prepend(box)}}
 new MutationObserver(()=>{if(selecting)mutate(decorate)}).observe(list,{childList:true});
 select.onclick=()=>mutate(()=>{selecting=!selecting;select.textContent=selecting?'Cancel':'Select';del.hidden=!selecting;if(!selecting){for(const box of list.querySelectorAll('[role=checkbox]'))box.remove();selected.clear();label()}decorate()});
 del.onclick=()=>mutate(()=>{if(!selected.size)return;const named=scenario==='confirmation-two'?selected.size+1:selected.size;const dialog=document.createElement('div');dialog.setAttribute('role','dialog');const title=document.createElement('h2');title.textContent='Delete '+named+' comment'+(named===1?'':'s')+'?';const confirm=document.createElement('button');confirm.textContent='Delete';const cancel=document.createElement('button');cancel.textContent='Cancel';dialog.append(title,confirm,cancel);document.body.append(dialog);

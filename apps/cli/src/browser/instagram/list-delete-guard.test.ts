@@ -10,7 +10,11 @@ import {
 import { InstagramDeletePermission } from './delete-permission.ts';
 import { LIST_DELETE_REQUEST } from './list-delete.ts';
 import { instagramFixture } from '../../../e2e/fake-instagram/fixture.ts';
-import { listDeletionPage } from '../../../e2e/fake-instagram/list-delete-page.ts';
+import {
+  CHECKBOX_INDEX_SOURCE,
+  checkboxIndex,
+  listDeletionPage,
+} from '../../../e2e/fake-instagram/list-delete-page.ts';
 
 /**
  * B1 rev1 (hidden run 2856 on 2026-12-01): all nine list-deletion cases ended
@@ -143,6 +147,47 @@ test.each([
     }
   },
 );
+test('FAKEFIX-1 every generated row checkbox maps to its own entry and to a distinct one', async () => {
+  const { items } = await instagramFixture(4);
+  const handle = items[0]!.account.handle!;
+  const html = listDeletionPage(items, new Set(), 'success', 0);
+  // The page runs exactly this source and uses it for every checkbox.
+  expect(html).toContain(CHECKBOX_INDEX_SOURCE);
+  expect(html).toContain(
+    'box.dataset.generatedIndex=checkboxIndex(node.textContent,entries,handle)',
+  );
+  expect(html).not.toContain('node.textContent.includes(entry.text)');
+  expect(CHECKBOX_INDEX_SOURCE).toMatch(/^function checkboxIndex\(/u);
+  const entries = items.map((item, index) => ({ index, text: item.text }));
+  // The generated texts are prefixes of each other, the case that failed.
+  expect(entries.slice(1).every((e) => e.text.includes(entries[0]!.text))).toBe(
+    true,
+  );
+  // A row as the fake renders it: "<username> <text>\n<age>".
+  const mapped = items.map((item) =>
+    checkboxIndex(`${handle} ${item.text}\n1w`, entries, handle),
+  );
+  expect(mapped).toEqual(items.map((_, index) => String(index)));
+  expect(new Set(mapped).size).toBe(items.length);
+  // After a removal the remaining rows keep their original indices.
+  const remaining = entries.filter((entry) => entry.index !== 0);
+  expect(
+    remaining.map((entry) =>
+      checkboxIndex(`${handle} ${entry.text}\n2d`, remaining, handle),
+    ),
+  ).toEqual(remaining.map((entry) => String(entry.index)));
+  // No match and an ambiguous match map to no entry.
+  expect(checkboxIndex(`${handle} Generated other\n1w`, entries, handle)).toBe(
+    '',
+  );
+  expect(
+    checkboxIndex(
+      `${handle} ${entries[0]!.text}\n1w`,
+      [...entries, { index: 9, text: entries[0]!.text }],
+      handle,
+    ),
+  ).toBe('');
+});
 test('B1 rev2 the generated row checkbox has a visible size, so the driver can press it', async () => {
   const { items } = await instagramFixture(3);
   const html = listDeletionPage(items, new Set(), 'success', 0);

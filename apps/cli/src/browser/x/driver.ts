@@ -100,6 +100,8 @@ export async function pageDriver(options: {
   minimizedLimitMs?: number;
   sleep?: (ms: number) => Promise<void>;
   onNotice?: (text: string) => void;
+  /** REV1: how long a minimized wait held the run, for the pace clock. */
+  onMinimizedWait?: (ms: number) => void;
   lang?: 'en' | 'de';
   signal?: AbortSignal;
   record(request: BrowserRequest): Promise<void>;
@@ -319,8 +321,11 @@ export async function pageDriver(options: {
       if (waited >= limit) throw minimizedError();
       await Promise.race([pause(step), rateStop]);
       waited += step;
+      // REV1: the pace interval counts from the real open after the wait.
+      options.onMinimizedWait?.(step);
       guard();
     }
+    return waited;
   };
   // One guarded status page read: the same navigation, URL check, render
   // wait and sign-in, lock, limit and unknown-page stops for every caller.
@@ -460,6 +465,15 @@ export async function pageDriver(options: {
         action === 'delete-post'
           ? await xSelectors.confirm(current)
           : await xSelectors.undoRepost(current);
+      // X-MINIMIZED-1 REV1: never press the final control in a minimized
+      // window. The wait comes before the answer waiter is armed, so the
+      // waiter, the guard and the rate-window check run after it; after a
+      // wait the final control must still be the single visible one.
+      if (
+        (await waitWhileMinimized(current)) > 0 &&
+        ((await final.count()) !== 1 || !(await final.isVisible()))
+      )
+        throw new CliError('PLATFORM_CHECK', undefined, undefined, 'count');
       const operation =
         action === 'delete-post' ? 'DeleteTweet' : 'DeleteRetweet';
       const response = current
@@ -488,8 +502,6 @@ export async function pageDriver(options: {
           undefined,
           'marker-rate-limit',
         );
-      // X-MINIMIZED-1: never press the final control in a minimized window.
-      await waitWhileMinimized(current);
       expectedMutation = operation;
       expectedTarget = target;
       let receipt:
@@ -600,6 +612,7 @@ export async function productionDriver(options: {
   onWindow?: (url: string, headers: Record<string, string>) => void;
   /** X-MINIMIZED-1: the minimized-window notice. */
   onNotice?: (text: string) => void;
+  onMinimizedWait?: (ms: number) => void;
   lang?: 'en' | 'de';
 }): Promise<BrowserDriver> {
   const context = await launchRunBrowser(
@@ -625,6 +638,7 @@ export async function productionDriver(options: {
     onRateLimit: options.onRateLimit,
     onWindow: options.onWindow,
     onNotice: options.onNotice,
+    onMinimizedWait: options.onMinimizedWait,
     lang: options.lang,
   });
   return {

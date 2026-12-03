@@ -434,6 +434,115 @@ test('X-MINIMIZED-1 a normal window changes nothing: no wait, the former recover
     m.state.mockRestore();
   }
 });
+/**
+ * REV1: a generated clock that only the injected sleep advances. The answer
+ * waiter times out once the clock passes its bound after it was armed, as
+ * Playwright's waitForResponse does in real time.
+ */
+async function finalClickDriver(states: string[]) {
+  let clock = 0;
+  const clicks: number[] = [];
+  const control = { click: () => Promise.resolve() } as unknown as Locator;
+  const final = {
+    count: () => Promise.resolve(1),
+    isVisible: () => Promise.resolve(true),
+    click: () => {
+      clicks.push(clock);
+      return Promise.resolve();
+    },
+  } as unknown as Locator;
+  const spies = [
+    vi.spyOn(xSelectors, 'state').mockResolvedValue('present'),
+    vi.spyOn(xSelectors, 'more').mockResolvedValue(control),
+    vi.spyOn(xSelectors, 'deleteMenu').mockResolvedValue(control),
+    vi.spyOn(xSelectors, 'confirm').mockResolvedValue(final),
+    vi.spyOn(xSelectors, 'confirmationLocator').mockReturnValue({
+      waitFor: () => Promise.resolve(),
+    } as unknown as Locator),
+    vi.spyOn(xSelectors, 'confirmation').mockResolvedValue(true),
+  ];
+  const response = {
+    request: () => ({ method: () => 'POST' }),
+    url: () => 'http://127.0.0.1/i/api/graphql/generated/DeleteTweet',
+    status: () => 200,
+    json: () => Promise.resolve({ data: {} }),
+  } as unknown as Response;
+  const page = {
+    isClosed: () => false,
+    url: () => 'http://127.0.0.1/i/web/status/1001',
+    waitForResponse: (_match: unknown, options: { timeout: number }) => {
+      const armed = clock;
+      // Answers once the final control is clicked, unless the bound passed.
+      return new Promise((resolve) => {
+        const poll = () => {
+          if (clock - armed > options.timeout) resolve(null);
+          else if (clicks.length) resolve(response);
+          else setTimeout(poll, 1);
+        };
+        poll();
+      });
+    },
+  } as unknown as Page;
+  const context = Object.assign(new EventEmitter(), {
+    pages: () => [page],
+    newPage: () => Promise.resolve(page),
+    route: () => Promise.resolve(),
+    routeWebSocket: () => Promise.resolve(),
+  }) as unknown as BrowserContext;
+  const waited: number[] = [];
+  const driver = await pageDriver({
+    context,
+    origin: 'http://127.0.0.1',
+    allowedOrigins: ['http://127.0.0.1'],
+    responseTimeoutMs: 30_000,
+    record: () => Promise.resolve(),
+    windowState: () =>
+      Promise.resolve(states.length > 1 ? states.shift()! : states[0]!),
+    minimizedPollMs: 15_000,
+    minimizedLimitMs: 30 * 60_000,
+    sleep: (ms) => {
+      clock += ms;
+      return new Promise((resolve) => setTimeout(resolve, 2));
+    },
+    onMinimizedWait: (ms) => waited.push(ms),
+  });
+  return {
+    driver,
+    clicks,
+    waited,
+    restore: () => spies.forEach((s) => s.mockRestore()),
+  };
+}
+test('X-MINIMIZED-1 REV1 a minimized wait longer than the response bound before the final click still ends deleted with one request', async () => {
+  // Three 15 s steps (45 s) exceed the 30 s answer bound.
+  const m = await finalClickDriver([
+    'minimized',
+    'minimized',
+    'minimized',
+    'normal',
+  ]);
+  try {
+    expect(await m.driver.delete('1001', 'delete-post')).toMatchObject({
+      state: 'deleted',
+    });
+    expect(m.clicks).toHaveLength(1);
+    expect(m.waited).toEqual([15_000, 15_000, 15_000]);
+  } finally {
+    m.restore();
+  }
+});
+test('X-MINIMIZED-1 REV1 a window minimized for the whole limit before the final click sends nothing and stops window-minimized', async () => {
+  const m = await finalClickDriver(['minimized']);
+  try {
+    await expect(m.driver.delete('1001', 'delete-post')).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'window-minimized',
+    });
+    expect(m.clicks).toEqual([]);
+  } finally {
+    m.restore();
+  }
+});
 test('D2 an original-only repost timestamp fails closed with focal-count before any click', async () => {
   const state = vi
     .spyOn(xSelectors, 'state')

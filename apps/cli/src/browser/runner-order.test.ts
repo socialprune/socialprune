@@ -37,7 +37,7 @@ type Fault =
   | 'repost-gone'
   | 'repost-unknown'
   | 'login-on-check';
-async function harness(fault: Fault = 'none') {
+async function harness(fault: Fault = 'none', minimizedBefore?: string) {
   const directory = await mkdtemp(join(tmpdir(), 'sp-x-ohneklick-'));
   const store = await SQLiteStore.open(join(directory, 'socialprune.sqlite'), {
     initial: fixtureWorkspace(),
@@ -117,13 +117,18 @@ async function harness(fault: Fault = 'none') {
           now += ms;
           return Promise.resolve();
         },
-        driver: () =>
+        driver: (driverOptions) =>
           Promise.resolve({
             showConfirmation: () => Promise.resolve(),
             account: () => Promise.resolve(FIXTURE.account.handle),
             inspect: (id: string, kind?: string) => {
               calls.push(`inspect:${id}`);
               inspectKinds.push(`${id}:${kind ?? 'none'}`);
+              // REV1: the driver held this read 45 s on a minimized window.
+              if (minimizedBefore === id) {
+                now += 45_000;
+                driverOptions.onMinimizedWait?.(45_000);
+              }
               pageTimes.push(now);
               if (fault === 'login-on-check' && deleted.has(id))
                 throw new CliError(
@@ -319,6 +324,24 @@ test('X-OHNEKLICK-1 a sign-in page during the check keeps the existing platform 
     });
     expect(h.calls.filter((c) => c.startsWith('delete:'))).toHaveLength(1);
     expect(h.notices).toContain('Stop detail: marker-login\n');
+  } finally {
+    await h.close();
+  }
+});
+test('X-MINIMIZED-1 REV1 after a minimized wait the next page keeps the full interval from the real open', async () => {
+  const h = await harness('none', '1002');
+  try {
+    expect(await h.run(false)).toMatchObject({
+      completed: 4,
+      endReason: 'done',
+    });
+    const index = h.calls.indexOf('inspect:1002');
+    const reads = h.calls.filter((c) => c.startsWith('inspect:'));
+    const at = reads.indexOf('inspect:1002');
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(h.pageTimes[at + 1]! - h.pageTimes[at]!).toBeGreaterThanOrEqual(
+      30_000,
+    );
   } finally {
     await h.close();
   }

@@ -219,6 +219,9 @@ export async function runWithDependencies(
   let rateLimited = false;
   let longWindow = false;
   let canaryReason: string | null = null;
+  // X-MINIMIZED-1 REV1: driver waits on a minimized window since the last
+  // page open; spaced() moves the pace clock by them.
+  let minimizedWaitedMs = 0;
   const rateController = new AbortController();
   const waitSignal = AbortSignal.any([options.signal, rateController.signal]);
   let rejectRateLimit: (error: CliError) => void = () => {};
@@ -286,6 +289,9 @@ export async function runWithDependencies(
       desktop: Boolean(options.session),
       now: () => options.now(),
       onNotice: (text) => options.notice(text),
+      onMinimizedWait: (ms) => {
+        minimizedWaitedMs += ms;
+      },
       lang: options.lang,
       onRateLimit() {
         rateLimited = true;
@@ -586,6 +592,10 @@ export async function runWithDependencies(
     // then the next page open's start time. Shared by every planned entry and
     // (X-OHNEKLICK-1 REV1) every extra page of the automatic canary check.
     const spaced = async () => {
+      // X-MINIMIZED-1 REV1: the driver opened the last page only after a
+      // minimized wait; the interval counts from that real open.
+      if (previousStart !== null) previousStart += minimizedWaitedMs;
+      minimizedWaitedMs = 0;
       let pace = await effectivePace();
       for (;;) {
         if (!(await windowReady())) return false;

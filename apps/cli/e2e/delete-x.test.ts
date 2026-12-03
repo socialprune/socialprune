@@ -111,7 +111,9 @@ async function harness(
   fake.setNewMarkup(false);
   let order: DeleteOrder | undefined;
   let minimizedReads = 0,
-    windowReads = 0;
+    windowReads = 0,
+    sequencePollMs = 50;
+  let windowSequence: string[] = [];
   fake.requests.length = 0;
   fake.rateHeaders.clear();
   fake.setHandle(FIXTURE.account.handle);
@@ -213,6 +215,7 @@ async function harness(
             lang: options.lang,
             // X-MINIMIZED-1: a stubbed window-state read at the driver
             // boundary; only cases that set minimizedReads use it.
+            onMinimizedWait: options.onMinimizedWait,
             ...(minimizedReads > 0
               ? {
                   windowState: () => {
@@ -223,7 +226,18 @@ async function harness(
                   },
                   minimizedPollMs: 50,
                 }
-              : {}),
+              : windowSequence.length
+                ? {
+                    // REV1: one state per read, in read order; then normal.
+                    windowState: () => {
+                      windowReads++;
+                      return Promise.resolve(
+                        windowSequence.shift() ?? 'normal',
+                      );
+                    },
+                    minimizedPollMs: sequencePollMs,
+                  }
+                : {}),
           });
           return {
             ...driver,
@@ -340,6 +354,11 @@ async function harness(
       minimizedReads = reads;
     },
     windowReads: () => windowReads,
+    /** REV1: window states per read, and the wait step for them. */
+    windowStates(states: string[], pollMs: number) {
+      windowSequence = [...states];
+      sequencePollMs = pollMs;
+    },
     setOrder(value: DeleteOrder | undefined) {
       order = value;
     },
@@ -1014,6 +1033,34 @@ test('X-MINIMIZED-1 a minimized X window makes the run wait and it goes on when 
       'The X window is minimized. The run waits until it is open again.\n',
     );
     expect(h.windowReads()).toBeGreaterThan(3);
+  } finally {
+    await h.close();
+  }
+});
+test('X-MINIMIZED-1 REV1 a window minimized before the final click longer than the answer bound still ends deleted with one request', async () => {
+  const h = await harness(['1001', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  // Reads in order: neighbour 1005, canary 1001, then the final-click wait:
+  // three minimized reads of 2 s each (6 s, above the harness's 5 s answer
+  // bound), then normal.
+  h.windowStates(
+    ['normal', 'normal', 'minimized', 'minimized', 'minimized', 'normal'],
+    2000,
+  );
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 1, endReason: 'done' });
+    expect(
+      fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await h.store.browserJournal()).attempts.map((a) => a.state),
+    ).toEqual(['sending', 'deleted']);
+    expect(h.notices).toContain(
+      'The X window is minimized. The run waits until it is open again.\n',
+    );
   } finally {
     await h.close();
   }

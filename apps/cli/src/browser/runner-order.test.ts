@@ -34,6 +34,8 @@ type Fault =
   | 'neighbour-gone'
   | 'neighbour-other'
   | 'repost-on'
+  | 'repost-gone'
+  | 'repost-unknown'
   | 'login-on-check';
 async function harness(fault: Fault = 'none') {
   const directory = await mkdtemp(join(tmpdir(), 'sp-x-ohneklick-'));
@@ -44,7 +46,9 @@ async function harness(fault: Fault = 'none') {
   await createProfile(profile);
   const notices: string[] = [],
     waits: string[] = [],
-    calls: string[] = [];
+    calls: string[] = [],
+    // REV1: the injected clock at every page read (status pages only).
+    pageTimes: number[] = [];
   let now = Date.parse(FIXTURE.now);
   const deleted = new Set<string>();
   const session: RunSession = {
@@ -117,6 +121,7 @@ async function harness(fault: Fault = 'none') {
             account: () => Promise.resolve(FIXTURE.account.handle),
             inspect: (id: string) => {
               calls.push(`inspect:${id}`);
+              pageTimes.push(now);
               if (fault === 'login-on-check' && deleted.has(id))
                 throw new CliError(
                   'PLATFORM_CHECK',
@@ -132,6 +137,7 @@ async function harness(fault: Fault = 'none') {
             },
             owner: (id: string) => {
               calls.push(`owner:${id}`);
+              pageTimes.push(now);
               const after = deleted.size > 0;
               if (after && fault === 'neighbour-gone')
                 return Promise.resolve({ state: 'gone' as const });
@@ -145,12 +151,20 @@ async function harness(fault: Fault = 'none') {
             },
             repostState: (id: string) => {
               calls.push(`repost:${id}`);
+              pageTimes.push(now);
+              if (fault === 'repost-gone' && deleted.has(id))
+                return Promise.resolve({
+                  state: 'gone' as const,
+                  repost: 'unknown' as const,
+                });
               return Promise.resolve({
                 state: 'present' as const,
                 repost:
-                  fault === 'repost-on' || !deleted.has(id)
-                    ? ('on' as const)
-                    : ('off' as const),
+                  fault === 'repost-unknown' && deleted.has(id)
+                    ? ('unknown' as const)
+                    : fault === 'repost-on' || !deleted.has(id)
+                      ? ('on' as const)
+                      : ('off' as const),
               });
             },
             delete: (id: string, action: string) => {
@@ -178,6 +192,7 @@ async function harness(fault: Fault = 'none') {
     notices,
     waits,
     calls,
+    pageTimes,
     run,
     async close() {
       await store.close();
@@ -254,6 +269,7 @@ test.each([
   ['neighbour-gone', 1, 'neighbour-gone'],
   ['neighbour-other', 1, 'neighbour-other-author'],
   ['repost-on', 2, 'repost-still-on'],
+  ['repost-unknown', 2, 'repost-state-unknown'],
 ] as const)(
   'X-OHNEKLICK-1 %s stops with a closed reason and retries nothing',
   async (fault, deletions, reason) => {
@@ -299,6 +315,79 @@ test('X-OHNEKLICK-1 a sign-in page during the check keeps the existing platform 
     });
     expect(h.calls.filter((c) => c.startsWith('delete:'))).toHaveLength(1);
     expect(h.notices).toContain('Stop detail: marker-login\n');
+  } finally {
+    await h.close();
+  }
+});
+test('X-OHNEKLICK-1 REV1 every page of the automatic check keeps the 30 s interval since the last page open', async () => {
+  const h = await harness();
+  try {
+    expect(await h.run(true)).toMatchObject({
+      completed: 4,
+      endReason: 'done',
+    });
+    // 4 planned pages plus 3 check pages per canary: 10 status pages.
+    expect(h.pageTimes).toHaveLength(10);
+    const gaps = h.pageTimes.slice(1).map((at, i) => at - h.pageTimes[i]!);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(30000);
+    const audit = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+      canaryChecks: { neighboursTried: number; neighboursDropped: number }[];
+    };
+    expect(
+      audit.canaryChecks.map((c) => [c.neighboursTried, c.neighboursDropped]),
+    ).toEqual([
+      [1, 0],
+      [1, 0],
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+test('X-OHNEKLICK-1 REV1 an undone repost whose status page reads gone passes and the run goes on', async () => {
+  const h = await harness('repost-gone');
+  try {
+    expect(await h.run(true)).toMatchObject({
+      completed: 4,
+      endReason: 'done',
+    });
+    const run = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+      canaryChecks: { action: string; result: string }[];
+    };
+    expect(run.canaryChecks.map((c) => [c.action, c.result])).toEqual([
+      ['delete-post', 'passed'],
+      ['undo-repost', 'passed'],
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+test('X-OHNEKLICK-1 REV1 a canary check that would not fit the day cap ends the run without its deletion', async () => {
+  const h = await harness();
+  try {
+    // 192 page opens already today: the first canary's 4 pages fit (196);
+    // the undo-repost canary would need up to 6 more and ends the run.
+    const writer = h.store.browserOutcomeWriter(),
+      at = new Date(Date.parse(FIXTURE.now) - 60000).toISOString();
+    const prior = {
+      runId: 'generated-day',
+      platform: 'x' as const,
+      accountKey: FIXTURE.account.key,
+      mode: 'delete' as const,
+      planHash: 'a'.repeat(64),
+      startedAt: at,
+      endedAt: null,
+      endReason: null,
+      bodyShapes: {},
+      profileReport: null,
+    };
+    await writer.begin(prior);
+    for (let i = 0; i < 192; i++) await writer.pageOpen(prior.runId, at);
+    await writer.finish({ ...prior, endedAt: at, endReason: 'done' });
+    const result = await h.run(true);
+    expect(result).toMatchObject({ endReason: 'daily-cap' });
+    expect(h.calls.filter((c) => c.startsWith('delete:'))).toEqual([
+      'delete:1001',
+    ]);
   } finally {
     await h.close();
   }

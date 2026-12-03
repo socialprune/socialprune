@@ -2280,6 +2280,27 @@ test('X-OHNEKLICK-1 with a written order the run starts without Start and checks
     await h.close();
   }
 });
+// REV1: the fake's default undo answers the repost's status page with its
+// strict not-found page, the shape real X may show after an undo.
+test('X-OHNEKLICK-1 REV1 an undone repost whose status page reads gone passes the automatic check', async () => {
+  const h = await harness(['1001', '1002', '1003', '1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 4, endReason: 'done' });
+    expect(fake.gone.has('1004')).toBe(true);
+    expect(fake.undone.has('1004')).toBe(false);
+    const run = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+      canaryChecks: { action: string; result: string }[];
+    };
+    expect(run.canaryChecks.map((c) => [c.action, c.result])).toEqual([
+      ['delete-post', 'passed'],
+      ['undo-repost', 'passed'],
+    ]);
+  } finally {
+    await h.close();
+  }
+});
 test('X-OHNEKLICK-1 a canary still present after its confirmed deletion stops the run with canary-present', async () => {
   const h = await harness(['1001', '1002', '1003', '1004', '1005']);
   h.virtualWaits();

@@ -147,8 +147,11 @@ export function canaryVerdict(input: {
     read.author.toLowerCase() === input.handle.toLowerCase();
   if (input.canary.action === 'delete-post') {
     if (input.canary.state !== 'gone') return 'canary-present';
-  } else {
-    if (input.canary.state !== 'present') return 'original-gone';
+  } else if (input.canary.state !== 'gone') {
+    // REV1: after an undo, the repost's own status page may read gone (the
+    // strict gone classification of a deleted post), or still show the post
+    // with its repost control off. Nothing else passes. (Before REV1 a gone
+    // page stopped as original-gone; the token stays in the closed list.)
     if (input.canary.repost === 'on') return 'repost-still-on';
     if (input.canary.repost !== 'off') return 'repost-state-unknown';
   }

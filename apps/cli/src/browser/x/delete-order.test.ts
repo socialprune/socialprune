@@ -127,6 +127,26 @@ test('X-OHNEKLICK-1 the deleted canary gone and its neighbours unchanged continu
     }),
   ).toBeNull();
 });
+// REV1: on real X the repost's own status ID can read gone after the undo.
+// Former case "the original gone stops" with reason original-gone.
+test('X-OHNEKLICK-1 REV1 an undone repost whose status page reads gone passes, with neighbours still checked', () => {
+  expect(
+    canaryVerdict({
+      handle,
+      canary: { action: 'undo-repost', state: 'gone', repost: 'unknown' },
+      neighboursBefore: [own],
+      neighboursAfter: [own],
+    }),
+  ).toBeNull();
+  expect(
+    canaryVerdict({
+      handle,
+      canary: { action: 'undo-repost', state: 'gone', repost: 'unknown' },
+      neighboursBefore: [own],
+      neighboursAfter: [{ state: 'gone' }],
+    }),
+  ).toBe('neighbour-gone');
+});
 test.each([
   [
     'the canary still present',
@@ -176,13 +196,6 @@ test.each([
     [],
     [],
     'repost-state-unknown',
-  ],
-  [
-    'the original gone',
-    { action: 'undo-repost', state: 'gone', repost: 'unknown' },
-    [],
-    [],
-    'original-gone',
   ],
 ] as const)(
   'X-OHNEKLICK-1 %s stops',

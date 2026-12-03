@@ -560,7 +560,7 @@ export async function runWithDependencies(
       if (extensionsChanged(before, await profileSnapshot(options.profile)))
         throw new CliError('PLATFORM_CHECK');
       if (!(await windowReady())) return false;
-      let pace = await effectivePace();
+      const pace = await effectivePace();
       if (
         dateInZone(options.now(), options.plan.timeZone) !== day ||
         used >= pace.perDay
@@ -578,6 +578,13 @@ export async function runWithDependencies(
         options.session?.update({ phase: 'running' });
         batch = 0;
       }
+      return spaced();
+    };
+    // The interval since the last page open, the rate windows and the day,
+    // then the next page open's start time. Shared by every planned entry and
+    // (X-OHNEKLICK-1 REV1) every extra page of the automatic canary check.
+    const spaced = async () => {
+      let pace = await effectivePace();
       for (;;) {
         if (!(await windowReady())) return false;
         pace = await effectivePace();
@@ -607,6 +614,29 @@ export async function runWithDependencies(
       await controls?.checkpoint(resumeChecks, controller.signal);
       previousStart = options.now().getTime();
       return true;
+    };
+    /**
+     * X-OHNEKLICK-1 REV1: an extra page of the canary check waits like a
+     * planned page: Pause/Stop, the rate windows, the day's cap and the
+     * current interval since the last page open. It does not count toward the
+     * deletion batch. False ends the run without a further deletion.
+     */
+    const pacedExtra = async () => {
+      checkStop();
+      const pausedBefore = controls?.pausedMs ?? 0;
+      await controls?.checkpoint(resumeChecks, controller.signal);
+      if (previousStart !== null)
+        previousStart += (controls?.pausedMs ?? 0) - pausedBefore;
+      if (!(await windowReady())) return false;
+      const pace = await effectivePace();
+      if (
+        dateInZone(options.now(), options.plan.timeZone) !== day ||
+        used >= pace.perDay
+      ) {
+        run.endReason = 'daily-cap';
+        return false;
+      }
+      return spaced();
     };
     if (options.verify) {
       const journal = await options.store.browserJournal();
@@ -705,8 +735,16 @@ export async function runWithDependencies(
       // X-OHNEKLICK-1: the automatic canary check that replaces Continue.
       const order = options.order;
       const planned = new Set(options.plan.rows.map((row) => row.item.id));
+      // REV1: a rate window or the day's cap reached during the check ends
+      // the run with its closed end reason and without a further deletion.
+      const checkEnded = new Error('CANARY_CHECK_ENDED');
+      let neighboursTried = 0;
+      // ready() has just spaced and reserved the next page open; the first
+      // page after it uses that slot, every later one waits its own interval.
+      let slotFresh = false;
       const extraOpen = async () => {
-        checkStop();
+        if (slotFresh) slotFresh = false;
+        else if (!(await pacedExtra())) throw checkEnded;
         await writer.pageOpen(run.runId, options.now().toISOString());
         used++;
       };
@@ -734,11 +772,13 @@ export async function runWithDependencies(
           return list;
         });
         const kept: { id: string; before: NeighbourRead }[] = [];
+        neighboursTried = 0;
         for (const item of pickNeighbours(
           row.item,
           candidates,
           new Set([...planned, ...touched]),
         )) {
+          neighboursTried++;
           const before = await readOwner(item.id);
           // A neighbour that is not the account's own visible post is left out.
           if (!neighbourBeforeReason(before, options.plan.handle))
@@ -777,6 +817,8 @@ export async function runWithDependencies(
           action: row.action,
           at: options.now().toISOString(),
           neighbours: neighbours.length,
+          neighboursTried,
+          neighboursDropped: neighboursTried - neighbours.length,
           result: reason ?? 'passed',
         });
         if (reason) {
@@ -801,7 +843,16 @@ export async function runWithDependencies(
             run.endReason = 'daily-cap';
             break;
           }
-          canaryNeighbours = await neighbourReads(row);
+          slotFresh = true;
+          try {
+            canaryNeighbours = await neighbourReads(row);
+          } catch (caught) {
+            if (caught === checkEnded) break;
+            throw caught;
+          }
+          // The canary's own page waits its interval after a neighbour read.
+          if (!slotFresh && !(await pacedExtra())) break;
+          slotFresh = false;
         }
         options.session?.entry(entryView(row.item, row.action));
         const withdrawn = await writer.check(
@@ -878,7 +929,14 @@ export async function runWithDependencies(
         );
         if (!canaries.has(row.action) && order) {
           canaries.add(row.action);
-          await automaticCheck(row, canaryNeighbours);
+          try {
+            await automaticCheck(row, canaryNeighbours);
+          } catch (caught) {
+            // The canary was settled; without a finished check nothing else
+            // is deleted in this run.
+            if (caught === checkEnded) break;
+            throw caught;
+          }
           canaryNeighbours = [];
         } else if (!canaries.has(row.action)) {
           canaries.add(row.action);

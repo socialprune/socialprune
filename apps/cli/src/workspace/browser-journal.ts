@@ -1145,6 +1145,8 @@ export class BrowserOutcomeWriter {
       action: 'delete-post' | 'undo-repost';
       at: string;
       neighbours: number;
+      neighboursTried?: number;
+      neighboursDropped?: number;
       /** `passed` or a closed canary-check reason token. */
       result: string;
     },

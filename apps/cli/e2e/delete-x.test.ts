@@ -108,6 +108,7 @@ async function harness(
   fake.undone.clear();
   fake.linked.clear();
   fake.setKeepOriginalOnUndo(false);
+  fake.setNewMarkup(false);
   let order: DeleteOrder | undefined;
   fake.requests.length = 0;
   fake.rateHeaders.clear();
@@ -2358,6 +2359,124 @@ test('X-OHNEKLICK-1 without an order the run still waits for Start and opens no 
       completed: 0,
       endReason: 'stopped-by-person',
     });
+  } finally {
+    await h.close();
+  }
+});
+
+// X-UMBAU-1 (card C-1929 A): the same runs on X's new markup, as measured on
+// 2026-12-03 (no testids, no <time>). Profile link, menu, dialog, toast and
+// gone page are the fake's model until X-READ-2 confirms them.
+test('X-UMBAU-1 new markup: the ordered run deletes and undoes with both automatic canary checks', async () => {
+  const h = await harness(['1001', '1002', '1003', '1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 4, endReason: 'done' });
+    const run = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+      canaryChecks: { action: string; neighbours: number; result: string }[];
+    };
+    expect(
+      run.canaryChecks.map((c) => [c.action, c.neighbours, c.result]),
+    ).toEqual([
+      ['delete-post', 1, 'passed'],
+      ['undo-repost', 1, 'passed'],
+    ]);
+    expect(
+      (await h.store.browserJournal()).attempts.map((a) => a.state),
+    ).toEqual(FIXTURE.expected.successStates);
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 new markup: an undone repost that keeps the original reads off from its label', async () => {
+  const h = await harness(['1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setKeepOriginalOnUndo(true);
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 1, endReason: 'done' });
+    expect(fake.undone.has('1004')).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 new markup: a gone page without error-detail is read as not found', async () => {
+  const h = await harness(['1001']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.variants.set('1001', 'not-found');
+  try {
+    expect(await h.launch()).toMatchObject({ endReason: 'done' });
+    expect(
+      (await h.store.browserJournal()).attempts.map((a) => a.state),
+    ).toEqual(['not-found']);
+    expect(fake.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 new markup: another signed-in account stops before any X post page', async () => {
+  const h = await harness(['1001']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setHandle('generated_other');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'ACCOUNT_MISMATCH',
+    });
+    expect(fake.requests.filter((r) => r.id !== null)).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 new markup: a page without a profile link stops with account-handle', async () => {
+  const h = await harness(['1001']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.renderOptions({ navMissing: true });
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'account-handle',
+    });
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 new markup: a sign-in page without testids still stops', async () => {
+  const h = await harness(['1001']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.variants.set('1001', 'login');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'marker-login',
+    });
+    expect(fake.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 new markup: a page whose post link names another ID stops with focal-count before any click', async () => {
+  const h = await harness(['1001']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.variants.set('1001', 'wrong-id');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'focal-count',
+    });
+    expect(fake.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
   } finally {
     await h.close();
   }

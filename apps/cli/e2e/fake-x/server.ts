@@ -67,8 +67,13 @@ export async function fakeX(port = TEST_PORTS.x) {
           deleted: 'Your post was deleted',
           undone: 'Your repost was undone',
         };
+  // X-UMBAU-1: X's markup measured on 2026-12-03: no data-testid, no <time>,
+  // articles without testid, controls named by aria-label. Shapes not yet
+  // measured (profile link, menu, dialog, toast, gone page) are this fake's
+  // model and must be confirmed by X-READ-2.
+  let newMarkup = false;
   const attr = (value: string) =>
-    accessibleOnly ? '' : `data-testid="${value}"`;
+    accessibleOnly || newMarkup ? '' : `data-testid="${value}"`;
   const server = createServer((request, response) => {
     const path = request.url ?? '';
     const id = /\/status\/(\d+)$/.exec(path)?.[1] ?? null;
@@ -133,7 +138,9 @@ export async function fakeX(port = TEST_PORTS.x) {
       return;
     }
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
-    const nav = `<button data-testid="SideNav_AccountSwitcher_Button">Generated account @${handle}</button>`;
+    const nav = newMarkup
+      ? `<header><nav><a href="/home">Home</a><a href="/explore">Explore</a><a href="/${handle}" aria-label="${german ? 'Profil' : 'Profile'}">${german ? 'Profil' : 'Profile'}</a></nav></header>`
+      : `<button data-testid="SideNav_AccountSwitcher_Button">Generated account @${handle}</button>`;
     const account = navMissing
       ? ''
       : navDelay
@@ -145,13 +152,21 @@ export async function fakeX(port = TEST_PORTS.x) {
         ? '9999'
         : id;
     if (['login', 'challenge', 'lock', 'limit', 'unknown'].includes(variant)) {
-      const decoys = {
-        login: '<button data-testid="loginButton">Log in to X</button>',
-        challenge: '<p data-testid="challenge">Confirm you are human</p>',
-        lock: '<p data-testid="lockedAccount">Your account is locked</p>',
-        limit: '<p data-testid="rateLimit">Rate limit exceeded</p>',
-        unknown: '<p>Generated unrelated page</p>',
-      };
+      const decoys = newMarkup
+        ? {
+            login: '<a href="/login">Log in to X</a>',
+            challenge: '<p>Confirm you are human</p>',
+            lock: '<p>Your account is locked</p>',
+            limit: '<p>Rate limit exceeded</p>',
+            unknown: '<p>Generated unrelated page</p>',
+          }
+        : {
+            login: '<button data-testid="loginButton">Log in to X</button>',
+            challenge: '<p data-testid="challenge">Confirm you are human</p>',
+            lock: '<p data-testid="lockedAccount">Your account is locked</p>',
+            limit: '<p data-testid="rateLimit">Rate limit exceeded</p>',
+            unknown: '<p>Generated unrelated page</p>',
+          };
       response.end(
         `<!doctype html>${account}${decoys[variant as keyof typeof decoys]}`,
       );
@@ -159,7 +174,7 @@ export async function fakeX(port = TEST_PORTS.x) {
     }
     if (id && (variant === 'not-found' || gone.has(id))) {
       response.end(
-        `<!doctype html>${account}<p data-testid="error-detail">${german ? 'Dieser Post existiert nicht.' : "This Post doesn't exist."}</p>`,
+        `<!doctype html>${account}<main><p ${newMarkup ? '' : 'data-testid="error-detail"'}>${german ? 'Dieser Post existiert nicht.' : "This Post doesn't exist."}</p></main>`,
       );
       return;
     }
@@ -169,17 +184,31 @@ export async function fakeX(port = TEST_PORTS.x) {
     }
     const name = names();
     const repost = FIXTURE.rows.find((row) => row.id === id)?.kind === 'repost';
-    const buttons = repost
-      ? undone.has(id)
-        ? `<button ${attr('retweet')} id="repost">Repost</button>`
-        : `<button ${attr('unretweet')} id="repost">${name.repost}</button>`
-      : `<button ${attr('caret')} id="more">${name.more}</button>`;
-    const other = Array.from(
-      { length: articleCount - 1 },
-      (_, index) =>
-        `<article data-testid="tweet"><a href="/other/status/${2000 + index}"><time>2020</time></a><p data-testid="tweetText">Generated other post</p><button data-testid="caret" onclick="window.decoyClicked=true">${name.more}</button><button data-testid="unretweet" onclick="window.decoyClicked=true">${name.repost}</button></article>`,
+    const repostOff = german ? 'Reposten' : 'Repost';
+    const buttons = newMarkup
+      ? repost
+        ? `<button aria-label="${undone.has(id) ? repostOff : name.repost}" id="repost"><span>12</span></button>`
+        : `<button aria-label="${name.more}" id="more"><svg></svg></button><button aria-label="${repostOff}"><span>3</span></button>`
+      : repost
+        ? undone.has(id)
+          ? `<button ${attr('retweet')} id="repost">Repost</button>`
+          : `<button ${attr('unretweet')} id="repost">${name.repost}</button>`
+        : `<button ${attr('caret')} id="more">${name.more}</button>`;
+    const other = Array.from({ length: articleCount - 1 }, (_, index) =>
+      newMarkup
+        ? `<article><a href="/other/status/${2000 + index}">Dec 1</a><div>Generated other post</div><button aria-label="${name.more}" onclick="window.decoyClicked=true"></button><button aria-label="${name.repost}" onclick="window.decoyClicked=true"></button></article>`
+        : `<article data-testid="tweet"><a href="/other/status/${2000 + index}"><time>2020</time></a><p data-testid="tweetText">Generated other post</p><button data-testid="caret" onclick="window.decoyClicked=true">${name.more}</button><button data-testid="unretweet" onclick="window.decoyClicked=true">${name.repost}</button></article>`,
     ).join('');
-    response.end(`<!doctype html><html><body>${account}${other}<article data-testid="tweet"><a href="/${handle}/status/${pageId}"><time>2020-01-01</time></a><p data-testid="tweetText">Generated post ${id}</p>${buttons}</article><div id="menu" hidden><button role="menuitem" ${attr(repost ? 'unretweetConfirm' : 'delete')} id="delete">${repost ? name.undo : name.delete}</button></div><div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div><div data-testid="toast" hidden id="toast"></div><script>
+    const focal = newMarkup
+      ? `<main><article><a href="/${handle}">Generated account</a><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><a href="/${handle}/status/${pageId}/analytics">Views</a><div>Generated post ${id}</div>${buttons}</article></main>`
+      : `<article data-testid="tweet"><a href="/${handle}/status/${pageId}"><time>2020-01-01</time></a><p data-testid="tweetText">Generated post ${id}</p>${buttons}</article>`;
+    const menu = newMarkup
+      ? `<div role="menu" id="menu" hidden><div role="menuitem" tabindex="0" id="delete">${repost ? name.undo : name.delete}</div></div>`
+      : `<div id="menu" hidden><button role="menuitem" ${attr(repost ? 'unretweetConfirm' : 'delete')} id="delete">${repost ? name.undo : name.delete}</button></div>`;
+    const toast = newMarkup
+      ? '<div role="status" hidden id="toast"></div>'
+      : '<div data-testid="toast" hidden id="toast"></div>';
+    response.end(`<!doctype html><html><body>${account}${other}${focal}${menu}<div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div>${toast}<script>
     const menu=document.getElementById('menu'), dialog=document.getElementById('dialog'), toast=document.getElementById('toast');
     async function send(){ const r=await fetch('/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'${id}'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
     document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>menu.hidden=false;
@@ -215,6 +244,10 @@ export async function fakeX(port = TEST_PORTS.x) {
     },
     setAccessibleOnly(value: boolean) {
       accessibleOnly = value;
+    },
+    /** X-UMBAU-1: serve the markup measured on 2026-12-03. */
+    setNewMarkup(value: boolean) {
+      newMarkup = value;
     },
     setHandle(value: string) {
       handle = value;

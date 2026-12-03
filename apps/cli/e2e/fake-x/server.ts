@@ -33,7 +33,7 @@ export type Variant =
   | 'repost-id-source'
   // X-SETTLE-1: the thread is still being rebuilt for about 1 s.
   | 'rebuild-twice'
-  | 'rebuild-parents';
+  | 'rebuild-remount';
 export async function fakeX(port = TEST_PORTS.x) {
   const variants = new Map<string, Variant>();
   const scripts = new Map<string, string>();
@@ -245,17 +245,16 @@ export async function fakeX(port = TEST_PORTS.x) {
       : newMarkup
         ? `<main>${variant === 'tombstone' ? `<div><span>${german ? 'Dieser Post wurde vom Autor gelöscht.' : 'This Post was deleted by the Post author.'}</span></div>` : ''}${
             // X-SETTLE-1: X rebuilding the thread for about 1 s: the reply
-            // shown twice, or only its parent while the reply is not shown.
-            variant === 'rebuild-twice'
+            // shown twice, or (REV1) re-mounted: shown twice at first, both
+            // removed at 300 ms, the reply itself added again at 1 s.
+            variant === 'rebuild-twice' || variant === 'rebuild-remount'
               ? `<article id="rebuild"><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><div>Generated post ${id}</div></article>`
-              : variant === 'rebuild-parents'
-                ? `<article><a href="/generated_other/status/7000">Dec 1</a><div>Generated parent post</div></article>`
-                : ''
-          }<div id="later"${variant === 'rebuild-parents' ? ' hidden' : ''}><article><a href="/${handle}">Generated account</a><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><a href="/${handle}/status/${pageId}/analytics">Views</a><div>Generated post ${id}</div>${buttons}</article></div></main>${
+              : ''
+          }<div id="later"><article id="focalpost"><a href="/${handle}">Generated account</a><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><a href="/${handle}/status/${pageId}/analytics">Views</a><div>Generated post ${id}</div>${buttons}</article></div></main>${
             variant === 'rebuild-twice'
               ? "<script>setTimeout(()=>document.getElementById('rebuild').remove(),1000)</script>"
-              : variant === 'rebuild-parents'
-                ? "<script>setTimeout(()=>{document.getElementById('later').hidden=false},1000)</script>"
+              : variant === 'rebuild-remount'
+                ? "<script>const focalpost=document.getElementById('focalpost');setTimeout(()=>{document.getElementById('rebuild').remove();focalpost.remove()},300);setTimeout(()=>document.getElementById('later').appendChild(focalpost),1000)</script>"
                 : ''
           }`
         : `<article data-testid="tweet"><a href="/${handle}/status/${pageId}"><time>2020-01-01</time></a><p data-testid="tweetText">Generated post ${id}</p>${buttons}</article>`;

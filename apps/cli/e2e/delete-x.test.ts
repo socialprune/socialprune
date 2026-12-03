@@ -42,10 +42,16 @@ afterAll(async () => {
   await fake.close();
 });
 
+// X-SETTLE-1 REV1: a case that timed out keeps running and keeps its run's
+// confirmation server bound (EADDRINUSE 127.0.0.1:4232 for every later case
+// in queue job 3068). A new harness first closes the previous one if it is
+// still open.
+let openHarness: { close(): Promise<void> } | null = null;
 async function harness(
   ids: readonly string[] = ['1001', '1002', '1003', '1004'],
   missingAccount = false,
 ) {
+  if (openHarness) await openHarness.close().catch(() => undefined);
   const directory = await mkdtemp(join(tmpdir(), 'socialprune-fake-x-'));
   const profile = join(directory, 'profile');
   await mkdir(profile);
@@ -213,6 +219,10 @@ async function harness(
             onWindow: options.onWindow,
             onNotice: options.onNotice,
             lang: options.lang,
+            // X-SETTLE-1 REV1: the fake's pages settle in milliseconds; a
+            // short step keeps the cases inside their test bounds, as the
+            // short responseTimeoutMs does. Production keeps 1.5 s.
+            focalSettleMs: 100,
             // X-MINIMIZED-1: a stubbed window-state read at the driver
             // boundary; only cases that set minimizedReads use it.
             onMinimizedWait: options.onMinimizedWait,
@@ -323,7 +333,8 @@ async function harness(
     await button.waitFor({ state: 'visible' });
     await button.click();
   };
-  return {
+  let closing: Promise<void> | undefined;
+  const self = {
     directory,
     profile,
     store,
@@ -398,26 +409,34 @@ async function harness(
     setNow(value: string) {
       now = Date.parse(value);
     },
-    async close() {
-      finishClose();
-      controller.abort();
-      await context?.close();
-      await Promise.allSettled([...active]);
-      try {
-        await expect
-          .poll(() => profileInUse(profile), { timeout: 10000 })
-          .toBe(false);
-      } finally {
-        await store.close();
-        await rm(directory, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 100,
-        });
-      }
+    close() {
+      // Once only: the finally block of a timed-out case may call it after
+      // the next harness has already closed it.
+      closing ??= (async () => {
+        finishClose();
+        controller.abort();
+        await context?.close();
+        await Promise.allSettled([...active]);
+        try {
+          await expect
+            .poll(() => profileInUse(profile), { timeout: 10000 })
+            .toBe(false);
+        } finally {
+          await store.close();
+          await rm(directory, {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+            retryDelay: 100,
+          });
+          if (openHarness === self) openHarness = null;
+        }
+      })();
+      return closing;
     },
   };
+  openHarness = self;
+  return self;
 }
 
 test('foundation: real fake pages, human clicks, durable journal and outcome; no platform traffic', async () => {
@@ -1065,7 +1084,9 @@ test('X-MINIMIZED-1 REV1 a window minimized before the final click longer than t
     await h.close();
   }
 });
-test.each(['rebuild-twice', 'rebuild-parents'] as const)(
+// REV1: rebuild-parents replaced by rebuild-remount (the gate: rendered()
+// already waited for a visible reply, so it passed at 8467ee3 too).
+test.each(['rebuild-twice', 'rebuild-remount'] as const)(
   'X-SETTLE-1 new markup: a thread still rebuilding (%s) settles, passes the canary check and deletes',
   async (variant) => {
     const h = await harness(['1001', '1005']);

@@ -90,6 +90,11 @@ export async function pageDriver(options: {
   /** REV3b: the status page render bound; defaults to responseTimeoutMs. */
   statusRenderMs?: number;
   /**
+   * X-SETTLE-1 REV1: the step between the two agreeing focal reads;
+   * production 1.5 s (FOCAL_SETTLE_MS), the fake suites a short one.
+   */
+  focalSettleMs?: number;
+  /**
    * X-MINIMIZED-1: the run window's state, read only (CDP
    * Browser.getWindowForTarget); tests inject it. Nothing here restores,
    * focuses or moves the window.
@@ -359,6 +364,7 @@ export async function pageDriver(options: {
           id,
           options.statusRenderMs ?? options.responseTimeoutMs,
           kind,
+          options.focalSettleMs,
         ),
         rateStop,
       ]);
@@ -447,6 +453,7 @@ export async function pageDriver(options: {
           id,
           Math.min(20_000, options.responseTimeoutMs),
           action === 'undo-repost' ? 'repost' : 'post',
+          options.focalSettleMs,
         )) !== 'present'
       )
         throw new CliError('PLATFORM_CHECK');

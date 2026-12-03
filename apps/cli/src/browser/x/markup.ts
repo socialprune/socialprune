@@ -92,7 +92,10 @@ export async function settleFocal(steps: {
   wait(ms: number): Promise<void>;
   elapsed(): number;
   boundMs: number;
+  /** REV1: the step; production FOCAL_SETTLE_MS, fakes a short one. */
+  stepMs?: number;
 }): Promise<{ reads: number }> {
+  const step = steps.stepMs ?? FOCAL_SETTLE_MS;
   let previous: FocalRead | undefined,
     reads = 0,
     changed = false,
@@ -107,7 +110,7 @@ export async function settleFocal(steps: {
       changed = true;
     if (focalSettled(previous, current)) return { reads };
     previous = current;
-    if (steps.elapsed() + FOCAL_SETTLE_MS > steps.boundMs) {
+    if (steps.elapsed() + step > steps.boundMs) {
       if (current.pass && !overran) overran = true;
       else {
         const error = new CliError(
@@ -125,7 +128,7 @@ export async function settleFocal(steps: {
         throw error;
       }
     }
-    await steps.wait(FOCAL_SETTLE_MS);
+    await steps.wait(step);
   }
 }
 /** One content-free line for the stop output. */

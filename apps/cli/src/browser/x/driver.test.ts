@@ -315,6 +315,8 @@ test('X-UMBAU-1 REV3b a status page waits the status render bound, the answer wa
     });
     await driver.inspect('1001');
     expect(state.mock.calls[0]?.[2]).toBe(60_000);
+    // X-SETTLE-1 REV1: production keeps the 1.5 s settle default.
+    expect(state.mock.calls[0]?.[4]).toBeUndefined();
     await driver.delete('1001', 'delete-post');
     expect(answerWaits).toEqual([30_000]);
     // Fakes without the option keep their short bound.

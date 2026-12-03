@@ -72,6 +72,13 @@ test.each([
     expect(p.waits).toEqual([1500, 1500]);
   },
 );
+test('X-SETTLE-1 REV1 an injected settle step replaces the 1.5 s default', async () => {
+  const p = page([2, 1, 1]);
+  await expect(
+    xSelectors.state(p.target, '1001', 60_000, 'post', 100),
+  ).resolves.toBe('present');
+  expect(p.waits).toEqual([100, 100]);
+});
 test('X-SETTLE-1 a stable page decides after two reads', async () => {
   const p = page([1]);
   await expect(xSelectors.state(p.target, '1001', 60_000)).resolves.toBe(

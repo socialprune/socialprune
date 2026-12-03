@@ -185,6 +185,7 @@ export const xSelectors = {
     id: string,
     timeoutMs = 20_000,
     kind: 'post' | 'repost' = 'post',
+    settleMs?: number,
   ): Promise<'present' | 'gone'> {
     const started = Date.now();
     const notFound = page.getByText(GONE_TEXT);
@@ -220,6 +221,7 @@ export const xSelectors = {
       wait: (ms) => page.waitForTimeout(ms),
       elapsed: () => Date.now() - started,
       boundMs: timeoutMs,
+      ...(settleMs === undefined ? {} : { stepMs: settleMs }),
     });
     return 'present';
   },

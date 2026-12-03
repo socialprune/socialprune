@@ -14,8 +14,10 @@ import {
   REPOST_CONTROL,
   repostFrom,
   repostOriginal,
+  settleFocal,
   statusUrlBound,
 } from './markup.ts';
+import type { FocalFacts, FocalRead } from './markup.ts';
 
 async function one(
   locator: Locator,
@@ -184,6 +186,7 @@ export const xSelectors = {
     timeoutMs = 20_000,
     kind: 'post' | 'repost' = 'post',
   ): Promise<'present' | 'gone'> {
+    const started = Date.now();
     const notFound = page.getByText(GONE_TEXT);
     // REV3: X's page-not-found text, for the new-markup rule only.
     const pageNotFound = page.getByText(NOT_FOUND_TEXT);
@@ -210,8 +213,48 @@ export const xSelectors = {
       await this.check(page);
       if (goneDecision(await read()) === 'gone-new') return 'gone';
     } else if (decision === 'gone-former') return 'gone';
-    await this.focalFor(page, id, kind);
+    // X-SETTLE-1: the focal decision counts only when two reads 1.5 s apart
+    // agree; until the render bound X may still be rebuilding the thread.
+    await settleFocal({
+      read: () => this.focalRead(page, id, kind),
+      wait: (ms) => page.waitForTimeout(ms),
+      elapsed: () => Date.now() - started,
+      boundMs: timeoutMs,
+    });
     return 'present';
+  },
+  /**
+   * X-SETTLE-1: one focal read. Markers stop at once (check); a focal-count,
+   * focal-time or hidden outcome is a failed read with its counts.
+   */
+  async focalRead(
+    page: Page,
+    id: string,
+    kind: 'post' | 'repost',
+  ): Promise<FocalRead> {
+    await this.check(page);
+    const fresh = this.newFocalLocator(page, id);
+    const facts: FocalFacts = {
+      articles: await page.locator('article, [role="article"]').count(),
+      tweetArticles: await page.locator('article[data-testid="tweet"]').count(),
+      newMatches: await fresh.count(),
+      newIdLinks: await fresh.locator(`a[href$="/status/${id}"]`).count(),
+      nested: await fresh.locator('article').count(),
+    };
+    try {
+      await this.focalFor(page, id, kind);
+      return { pass: true, facts };
+    } catch (error) {
+      if (
+        error instanceof CliError &&
+        error.code === 'PLATFORM_CHECK' &&
+        (error.reason === 'focal-count' ||
+          error.reason === 'focal-time' ||
+          error.reason === 'hidden')
+      )
+        return { pass: false, reason: error.reason, facts };
+      throw error;
+    }
   },
   /**
    * REV3 (X-READ-2 fact 5): on a repost's own page, the innermost articles

@@ -762,6 +762,17 @@ export class CliError extends Error {
   readonly details?: LabelFailureDetails;
   readonly reason?: PlatformCheckReason;
   instagramStop?: InstagramStop;
+  /** X-SETTLE-1: counts only, on a focal stop of an X status page. */
+  focalDiagnostic?: {
+    reads: number;
+    ms: number;
+    articles: number;
+    tweetArticles: number;
+    newMatches: number;
+    newIdLinks: number;
+    nested: number;
+    changed: boolean;
+  };
 
   constructor(
     code: CliErrorCode,

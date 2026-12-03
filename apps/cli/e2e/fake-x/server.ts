@@ -30,7 +30,10 @@ export type Variant =
   // REV2: a deleted parent's tombstone above the live post.
   | 'tombstone'
   // REV3: an undo on the repost page that names the repost ID itself.
-  | 'repost-id-source';
+  | 'repost-id-source'
+  // X-SETTLE-1: the thread is still being rebuilt for about 1 s.
+  | 'rebuild-twice'
+  | 'rebuild-parents';
 export async function fakeX(port = TEST_PORTS.x) {
   const variants = new Map<string, Variant>();
   const scripts = new Map<string, string>();
@@ -240,7 +243,21 @@ export async function fakeX(port = TEST_PORTS.x) {
     const focal = repostPage
       ? `<main><article><a href="/${handle}">${german ? 'Du hast repostet' : 'You reposted'}</a><article><a href="/generated_other">Generated other</a><a href="/generated_other/status/${original}">Dec 1</a><a href="/generated_other/status/${original}/analytics">Views</a><a href="/hashtag/generated">#generated</a><div>Generated original post</div><button aria-label="${name.more}"><svg></svg></button><div aria-label="${german ? 'Reposten' : 'Repost'}"></div>${buttons}</article></article></main>`
       : newMarkup
-        ? `<main>${variant === 'tombstone' ? `<div><span>${german ? 'Dieser Post wurde vom Autor gelöscht.' : 'This Post was deleted by the Post author.'}</span></div>` : ''}<article><a href="/${handle}">Generated account</a><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><a href="/${handle}/status/${pageId}/analytics">Views</a><div>Generated post ${id}</div>${buttons}</article></main>`
+        ? `<main>${variant === 'tombstone' ? `<div><span>${german ? 'Dieser Post wurde vom Autor gelöscht.' : 'This Post was deleted by the Post author.'}</span></div>` : ''}${
+            // X-SETTLE-1: X rebuilding the thread for about 1 s: the reply
+            // shown twice, or only its parent while the reply is not shown.
+            variant === 'rebuild-twice'
+              ? `<article id="rebuild"><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><div>Generated post ${id}</div></article>`
+              : variant === 'rebuild-parents'
+                ? `<article><a href="/generated_other/status/7000">Dec 1</a><div>Generated parent post</div></article>`
+                : ''
+          }<div id="later"${variant === 'rebuild-parents' ? ' hidden' : ''}><article><a href="/${handle}">Generated account</a><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><a href="/${handle}/status/${pageId}/analytics">Views</a><div>Generated post ${id}</div>${buttons}</article></div></main>${
+            variant === 'rebuild-twice'
+              ? "<script>setTimeout(()=>document.getElementById('rebuild').remove(),1000)</script>"
+              : variant === 'rebuild-parents'
+                ? "<script>setTimeout(()=>{document.getElementById('later').hidden=false},1000)</script>"
+                : ''
+          }`
         : `<article data-testid="tweet"><a href="/${handle}/status/${pageId}"><time>2020-01-01</time></a><p data-testid="tweetText">Generated post ${id}</p>${buttons}</article>`;
     const menu = newMarkup
       ? `<div role="menu" id="menu" hidden><div role="menuitem" tabindex="0" id="delete">${repost ? name.undo : name.delete}</div></div>`

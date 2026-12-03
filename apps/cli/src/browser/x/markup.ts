@@ -1,4 +1,5 @@
 import type { PlatformCheckReason } from '../../cli/errors.ts';
+import { CliError } from '../../cli/errors.ts';
 
 /**
  * X-UMBAU-1 (card C-1929 A, 2026-12-03): X's web markup without the former
@@ -45,6 +46,101 @@ export const GONE_TEXT =
  */
 export const NOT_FOUND_TEXT =
   /^Hmm(?:\.\.\.|…) ?(?:Diese Seite gibt es nicht\. Probiere es mit einer anderen Suche\.|[Tt]his page doesn['’]t exist\. Try searching for something else\.)$/;
+/**
+ * X-SETTLE-1 (runs 6c013655 and 0e7e3f3e stopped focal-count 5 to 8 s after
+ * the page opened): X is still rebuilding the thread when the page first
+ * looks ready. A focal decision counts only when two reads at least
+ * FOCAL_SETTLE_MS apart pass with the same facts.
+ */
+export const FOCAL_SETTLE_MS = 1500;
+export interface FocalFacts {
+  articles: number;
+  tweetArticles: number;
+  newMatches: number;
+  newIdLinks: number;
+  nested: number;
+}
+export type FocalRead =
+  | { pass: true; facts: FocalFacts }
+  | {
+      pass: false;
+      reason: 'focal-count' | 'focal-time' | 'hidden';
+      facts: FocalFacts;
+    };
+/** Whether this read confirms the previous one: both pass with equal facts. */
+export function focalSettled(
+  previous: FocalRead | undefined,
+  current: FocalRead,
+): boolean {
+  return (
+    previous !== undefined &&
+    previous.pass &&
+    current.pass &&
+    JSON.stringify(previous.facts) === JSON.stringify(current.facts)
+  );
+}
+/**
+ * X-SETTLE-1: read until two consecutive reads, FOCAL_SETTLE_MS apart, pass
+ * with equal facts. Reads continue until the render bound (counted by the
+ * caller from navigation); a passing read may take one confirming read past
+ * the bound. Then the last reason stops the run, with a counts-only
+ * diagnostic. Errors a read throws (sign-in, limit and other markers)
+ * propagate at once.
+ */
+export async function settleFocal(steps: {
+  read(): Promise<FocalRead>;
+  wait(ms: number): Promise<void>;
+  elapsed(): number;
+  boundMs: number;
+}): Promise<{ reads: number }> {
+  let previous: FocalRead | undefined,
+    reads = 0,
+    changed = false,
+    overran = false;
+  for (;;) {
+    const current = await steps.read();
+    reads++;
+    if (
+      previous &&
+      JSON.stringify(previous.facts) !== JSON.stringify(current.facts)
+    )
+      changed = true;
+    if (focalSettled(previous, current)) return { reads };
+    previous = current;
+    if (steps.elapsed() + FOCAL_SETTLE_MS > steps.boundMs) {
+      if (current.pass && !overran) overran = true;
+      else {
+        const error = new CliError(
+          'PLATFORM_CHECK',
+          undefined,
+          undefined,
+          current.pass ? 'focal-count' : current.reason,
+        );
+        error.focalDiagnostic = {
+          reads,
+          ms: Math.round(steps.elapsed()),
+          ...current.facts,
+          changed,
+        };
+        throw error;
+      }
+    }
+    await steps.wait(FOCAL_SETTLE_MS);
+  }
+}
+/** One content-free line for the stop output. */
+export function focalDiagnosticLine(diagnostic: {
+  reads: number;
+  ms: number;
+  articles: number;
+  tweetArticles: number;
+  newMatches: number;
+  newIdLinks: number;
+  nested: number;
+  changed: boolean;
+}): string {
+  return `Focal detail: reads=${diagnostic.reads} ms=${diagnostic.ms} articles=${diagnostic.articles} tweetArticles=${diagnostic.tweetArticles} newMatches=${diagnostic.newMatches} newIdLinks=${diagnostic.newIdLinks} nested=${diagnostic.nested} changed=${diagnostic.changed}\n`;
+}
 /** REV2: the settle wait between the two reads of a new-markup gone page. */
 export const GONE_SETTLE_MS = 1500;
 /** The page URL still points at /<name>/status/<id> or /i/web/status/<id>. */

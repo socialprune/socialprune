@@ -1065,6 +1065,27 @@ test('X-MINIMIZED-1 REV1 a window minimized before the final click longer than t
     await h.close();
   }
 });
+test.each(['rebuild-twice', 'rebuild-parents'] as const)(
+  'X-SETTLE-1 new markup: a thread still rebuilding (%s) settles, passes the canary check and deletes',
+  async (variant) => {
+    const h = await harness(['1001', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(true);
+    fake.variants.set('1001', variant);
+    try {
+      expect(await h.launch()).toMatchObject({
+        completed: 1,
+        endReason: 'done',
+      });
+      expect(
+        (await h.store.browserJournal()).attempts.map((a) => a.state),
+      ).toEqual(['sending', 'deleted']);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test('D7 A focal-count stop does not set a warning gate and a same-day corrected plan can start', async () => {
   const h = await harness(['1004']);

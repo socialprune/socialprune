@@ -27,6 +27,7 @@ import {
   writeExtensionReport,
 } from './profile.ts';
 import type { BrowserDriver } from './x/driver.ts';
+import { focalDiagnosticLine } from './x/markup.ts';
 import { productionDriver } from './x/driver.ts';
 import { dateInZone, productionPace } from './pace.ts';
 import type { Pace } from './pace.ts';
@@ -1106,6 +1107,10 @@ export async function runWithDependencies(
                 (longWindow
                   ? { code: 'daily-cap', reason: 'x-window-long' }
                   : null),
+              // X-SETTLE-1: counts only, on a focal stop.
+              ...(error instanceof CliError && error.focalDiagnostic
+                ? { focal: error.focalDiagnostic }
+                : {}),
             }),
             { flag: 'wx' },
           );
@@ -1145,6 +1150,8 @@ export async function runWithDependencies(
           options.notice(
             `Stop detail: ${canaryReason ?? detail.reason ?? detail.code}\n`,
           );
+          if (error instanceof CliError && error.focalDiagnostic)
+            options.notice(focalDiagnosticLine(error.focalDiagnostic));
         } else if (longWindow) options.notice('Stop detail: x-window-long\n');
         if (browser?.rateWindows)
           options.notice(

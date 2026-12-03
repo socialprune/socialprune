@@ -3,67 +3,115 @@ import {
   accountFromProfileLinks,
   authorFromHref,
   confirmed,
-  focalArticle,
+  focalDecision,
   GONE_TEXT,
-  goneState,
+  goneDecision,
+  mutationTarget,
   repostFrom,
+  statusUrlBound,
 } from './markup.ts';
 
 /**
- * X-UMBAU-1 (card C-1929 A): the decisions behind the X selectors for the
- * former testid markup and the new markup measured on 2026-12-03.
+ * X-UMBAU-1 (card C-1929 A) and REV2: the decisions behind the X selectors
+ * for the former testid markup and the new markup measured on 2026-12-03.
  */
-const old = (idTimeLinks = 1) => ({
-  tweetTestId: true,
-  idLinks: idTimeLinks,
-  idTimeLinks,
-});
-const fresh = (idLinks = 1) => ({
-  tweetTestId: false,
-  idLinks,
-  idTimeLinks: 0,
-});
-const none = { tweetTestId: false, idLinks: 0, idTimeLinks: 0 };
-
-test('X-UMBAU-1 the former markup keeps its focal rule', () => {
-  expect(focalArticle([none, old()])).toEqual({ index: 1 });
-  expect(focalArticle([old(), old()])).toEqual({ reason: 'focal-count' });
-  expect(focalArticle([old(2)])).toEqual({ reason: 'focal-time' });
-  // A testid-less article beside a former focal post does not change it.
-  expect(focalArticle([fresh(), old()])).toEqual({ index: 1 });
-});
-test('X-UMBAU-1 the new markup: exactly one article with exactly one link to the id', () => {
-  expect(focalArticle([none, fresh(), none])).toEqual({ index: 1 });
-  expect(focalArticle([fresh(), fresh()])).toEqual({ reason: 'focal-count' });
-  expect(focalArticle([none, none])).toEqual({ reason: 'focal-count' });
-  expect(focalArticle([])).toEqual({ reason: 'focal-count' });
-  expect(focalArticle([fresh(2)])).toEqual({ reason: 'focal-time' });
-  // A testid article without a timed link counts as new markup.
+test('X-UMBAU-1 REV2 any tweet-testid article selects the former focal rule alone', () => {
   expect(
-    focalArticle([{ tweetTestId: true, idLinks: 1, idTimeLinks: 0 }]),
-  ).toEqual({ index: 0 });
+    focalDecision({ tweetArticles: 1, newMatches: 1, newIdLinks: 1 }),
+  ).toBe('former');
+  // A former page plus a testid-less article linking the id: still former.
+  expect(
+    focalDecision({ tweetArticles: 14, newMatches: 3, newIdLinks: 3 }),
+  ).toBe('former');
 });
-test('X-UMBAU-1 a gone page: former error-detail rule kept, new rule needs no article and one exact text', () => {
-  expect(goneState({ errorDetail: 1, goneTexts: 1, idArticles: 0 })).toBe(true);
-  expect(goneState({ errorDetail: 1, goneTexts: 0, idArticles: 0 })).toBe(
-    false,
+test('X-UMBAU-1 REV2 the new focal needs exactly one testid-less article with exactly one link to the id', () => {
+  expect(
+    focalDecision({ tweetArticles: 0, newMatches: 1, newIdLinks: 1 }),
+  ).toBe('new');
+  // A reply quoting the post adds a second article linking the id.
+  expect(
+    focalDecision({ tweetArticles: 0, newMatches: 2, newIdLinks: 2 }),
+  ).toEqual({ reason: 'focal-count' });
+  expect(
+    focalDecision({ tweetArticles: 0, newMatches: 0, newIdLinks: 0 }),
+  ).toEqual({ reason: 'focal-count' });
+  expect(
+    focalDecision({ tweetArticles: 0, newMatches: 1, newIdLinks: 2 }),
+  ).toEqual({ reason: 'focal-time' });
+});
+const gone = {
+  errorDetail: 0,
+  tweetArticles: 0,
+  articles: 0,
+  goneTexts: 1,
+  urlBound: true,
+};
+test('X-UMBAU-1 REV2 former gone rule alone whenever former markers are present', () => {
+  expect(goneDecision({ ...gone, errorDetail: 1 })).toBe('gone-former');
+  expect(goneDecision({ ...gone, errorDetail: 1, goneTexts: 0 })).toBe(
+    'not-gone',
   );
-  expect(goneState({ errorDetail: 0, goneTexts: 1, idArticles: 0 })).toBe(true);
-  expect(goneState({ errorDetail: 0, goneTexts: 1, idArticles: 1 })).toBe(
-    false,
+  expect(goneDecision({ ...gone, errorDetail: 2 })).toBe('not-gone');
+  // A tweet-testid article without error-detail: the former rule says present.
+  expect(goneDecision({ ...gone, tweetArticles: 1, articles: 1 })).toBe(
+    'not-gone',
   );
-  expect(goneState({ errorDetail: 0, goneTexts: 2, idArticles: 0 })).toBe(
-    false,
-  );
-  expect(goneState({ errorDetail: 0, goneTexts: 0, idArticles: 0 })).toBe(
-    false,
-  );
-  expect(goneState({ errorDetail: 2, goneTexts: 1, idArticles: 0 })).toBe(
-    false,
-  );
+});
+test('X-UMBAU-1 REV2 new gone needs no post at all, one exact text and the URL bound to the id', () => {
+  expect(goneDecision(gone)).toBe('gone-new');
+  // A deleted parent's tombstone above a live reply: an article is present.
+  expect(goneDecision({ ...gone, articles: 1 })).toBe('not-gone');
+  // role=article counts as a post too (the caller counts both).
+  expect(goneDecision({ ...gone, articles: 2 })).toBe('not-gone');
+  // The URL moved away from the id.
+  expect(goneDecision({ ...gone, urlBound: false })).toBe('not-gone');
+  expect(goneDecision({ ...gone, goneTexts: 2 })).toBe('not-gone');
+  expect(goneDecision({ ...gone, goneTexts: 0 })).toBe('not-gone');
   expect(GONE_TEXT.test("This Post doesn't exist.")).toBe(true);
   expect(GONE_TEXT.test('Dieser Post existiert nicht.')).toBe(true);
   expect(GONE_TEXT.test('Something went wrong. Try reloading.')).toBe(false);
+});
+test('X-UMBAU-1 REV2 the URL binding reads the path of the status page itself', () => {
+  expect(
+    statusUrlBound('https://x.com/generated_person/status/1001', '1001'),
+  ).toBe(true);
+  expect(statusUrlBound('https://x.com/i/web/status/1001', '1001')).toBe(true);
+  expect(
+    statusUrlBound('https://x.com/generated_person/status/1001/', '1001'),
+  ).toBe(true);
+  for (const url of [
+    'https://x.com/generated_person/status/10011',
+    'https://x.com/generated_person/status/1001/photo/1',
+    'https://x.com/home',
+    'https://x.com/generated_person/status/2002',
+    'not a url',
+  ])
+    expect(statusUrlBound(url, '1001')).toBe(false);
+});
+test('X-UMBAU-1 REV2 a deletion request must carry exactly the planned status ID', () => {
+  const body = (variables: unknown) =>
+    JSON.stringify({ variables, queryId: 'generated' });
+  expect(
+    mutationTarget(
+      'DeleteTweet',
+      body({ tweet_id: '1001', dark_request: false }),
+      '1001',
+    ),
+  ).toBe(true);
+  expect(
+    mutationTarget('DeleteRetweet', body({ source_tweet_id: '1004' }), '1004'),
+  ).toBe(true);
+  for (const [operation, text] of [
+    ['DeleteTweet', body({ tweet_id: '1002' })],
+    ['DeleteTweet', body({ source_tweet_id: '1001' })],
+    ['DeleteRetweet', body({ tweet_id: '1001' })],
+    ['DeleteTweet', body({ tweet_id: 1001 })],
+    ['DeleteTweet', body({})],
+    ['DeleteTweet', JSON.stringify({ id: '1001' })],
+    ['DeleteTweet', 'not json'],
+    ['DeleteTweet', null],
+  ] as const)
+    expect(mutationTarget(operation, text, '1001')).toBe(false);
 });
 test('X-UMBAU-1 the account comes only from exactly one profile link /<handle>', () => {
   expect(accountFromProfileLinks(['/generated_person'])).toBe(
@@ -92,31 +140,40 @@ test('X-UMBAU-1 the author comes from the focal status link bound to the id', ()
   ).toBeNull();
   expect(authorFromHref(null, '1001')).toBeNull();
 });
+const c = (label: string, pressed: string | null = null) => ({
+  label,
+  pressed,
+});
+const repost = (...controls: { label: string; pressed: string | null }[]) =>
+  repostFrom({ unretweet: 0, retweet: 0, controls });
 test('X-UMBAU-1 repost state: former testids kept, new exact labels, else unknown', () => {
-  expect(repostFrom({ unretweet: 1, retweet: 0, labels: [] })).toBe('on');
-  expect(repostFrom({ unretweet: 0, retweet: 1, labels: [] })).toBe('off');
-  expect(repostFrom({ unretweet: 1, retweet: 1, labels: [] })).toBe('unknown');
+  expect(repostFrom({ unretweet: 1, retweet: 0, controls: [] })).toBe('on');
+  expect(repostFrom({ unretweet: 0, retweet: 1, controls: [] })).toBe('off');
+  expect(repostFrom({ unretweet: 1, retweet: 1, controls: [] })).toBe(
+    'unknown',
+  );
   // A testid decides even when labels disagree.
-  expect(repostFrom({ unretweet: 1, retweet: 0, labels: ['Repost'] })).toBe(
-    'on',
-  );
   expect(
-    repostFrom({ unretweet: 0, retweet: 0, labels: ['More', 'Reposted'] }),
+    repostFrom({ unretweet: 1, retweet: 0, controls: [c('Repost')] }),
   ).toBe('on');
-  expect(
-    repostFrom({ unretweet: 0, retweet: 0, labels: ['More', 'Repost'] }),
-  ).toBe('off');
-  expect(repostFrom({ unretweet: 0, retweet: 0, labels: ['Repostet'] })).toBe(
-    'on',
-  );
-  for (const labels of [
+  expect(repost(c('More'), c('Reposted'))).toBe('on');
+  expect(repost(c('More'), c('Repost'))).toBe('off');
+  expect(repost(c('Repostet'))).toBe('on');
+  for (const controls of [
     [],
-    ['Repost', 'Reposted'],
-    ['Repost', 'Repost'],
-    ['12 reposts. Repost'],
-    ['repost'],
+    [c('Repost'), c('Reposted')],
+    [c('Repost'), c('Repost')],
+    [c('12 reposts. Repost')],
+    [c('repost')],
   ])
-    expect(repostFrom({ unretweet: 0, retweet: 0, labels })).toBe('unknown');
+    expect(repost(...controls)).toBe('unknown');
+});
+test('X-UMBAU-1 REV2 aria-pressed true never reads off', () => {
+  expect(repost(c('Repost', 'true'))).toBe('unknown');
+  expect(repost(c('Repost', 'false'))).toBe('off');
+  expect(repost(c('Reposted', 'true'))).toBe('on');
+  expect(repost(c('Reposted', 'false'))).toBe('unknown');
+  expect(repost(c('More'), c('Reposten', 'true'))).toBe('unknown');
 });
 test('X-UMBAU-1 confirmation: former toast kept, new status text exactly once', () => {
   expect(

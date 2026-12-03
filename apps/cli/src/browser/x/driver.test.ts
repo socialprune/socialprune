@@ -98,6 +98,93 @@ test.each([
   },
 );
 
+test.each([
+  ['the planned post', '1001', 'fallback'],
+  ['another post', '1002', 'abort'],
+  ['no tweet_id', null, 'abort'],
+] as const)(
+  'X-UMBAU-1 REV2 the DeleteTweet request naming %s',
+  async (_name, target, expected) => {
+    const control = { click: () => Promise.resolve() } as unknown as Locator;
+    let handler!: (route: unknown) => Promise<void>;
+    const routed = { abort: vi.fn(), fallback: vi.fn() };
+    const request = {
+      method: () => 'POST',
+      url: () => 'http://127.0.0.1/i/api/graphql/generated/DeleteTweet',
+      postData: () =>
+        JSON.stringify({
+          variables: target ? { tweet_id: target } : {},
+          queryId: 'generated',
+        }),
+    };
+    const final = {
+      // The page sends its request when the final control is clicked.
+      click: async () => {
+        await handler({
+          request: () => request,
+          abort: routed.abort.mockResolvedValue(undefined),
+          fallback: routed.fallback.mockResolvedValue(undefined),
+        });
+      },
+    } as unknown as Locator;
+    const spies = [
+      vi.spyOn(xSelectors, 'state').mockResolvedValue('present'),
+      vi.spyOn(xSelectors, 'more').mockResolvedValue(control),
+      vi.spyOn(xSelectors, 'deleteMenu').mockResolvedValue(control),
+      vi.spyOn(xSelectors, 'confirm').mockResolvedValue(final),
+      vi.spyOn(xSelectors, 'confirmationLocator').mockReturnValue({
+        waitFor: () => Promise.resolve(),
+      } as unknown as Locator),
+      vi.spyOn(xSelectors, 'confirmation').mockResolvedValue(true),
+    ];
+    const response = {
+      request: () => ({ method: () => 'POST' }),
+      url: () => request.url(),
+      status: () => 200,
+      json: () => Promise.resolve({ data: {} }),
+    } as unknown as Response;
+    const page = {
+      isClosed: () => false,
+      url: () => 'http://127.0.0.1/i/web/status/1001',
+      waitForResponse: () =>
+        expected === 'abort'
+          ? new Promise(() => undefined)
+          : Promise.resolve(response),
+    } as unknown as Page;
+    const context = Object.assign(new EventEmitter(), {
+      pages: () => [page],
+      newPage: () => Promise.resolve(page),
+      route: (_pattern: string, value: typeof handler) => {
+        handler = value;
+        return Promise.resolve();
+      },
+      routeWebSocket: () => Promise.resolve(),
+    }) as unknown as BrowserContext;
+    try {
+      const driver = await pageDriver({
+        context,
+        origin: 'http://127.0.0.1',
+        allowedOrigins: ['http://127.0.0.1'],
+        responseTimeoutMs: 1000,
+        record: () => Promise.resolve(),
+      });
+      const result = await driver.delete('1001', 'delete-post');
+      if (expected === 'abort') {
+        expect(routed.abort).toHaveBeenCalledOnce();
+        expect(routed.fallback).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+          state: 'ambiguous',
+          code: 'X_MUTATION_TARGET',
+        });
+      } else {
+        expect(routed.fallback).toHaveBeenCalledOnce();
+        expect(result).toMatchObject({ state: 'deleted' });
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  },
+);
 test('D2 an original-only repost timestamp fails closed with focal-count before any click', async () => {
   const state = vi
     .spyOn(xSelectors, 'state')

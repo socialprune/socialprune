@@ -2,7 +2,7 @@ import type { BrowserContext, Page } from 'playwright-core';
 import { CliError } from '../../cli/errors.ts';
 import type { BrowserRequest } from '../../workspace/browser-journal.ts';
 import { xSelectors } from './selectors.ts';
-import { authorFromHref } from './markup.ts';
+import { authorFromHref, mutationTarget } from './markup.ts';
 import { restrictOrigins } from '../network.ts';
 import { unexpectedAction } from './fill/read.ts';
 import { launchRunBrowser, waitForBrowserClose } from '../launch.ts';
@@ -96,7 +96,15 @@ export async function pageDriver(options: {
   let platform: Page | undefined;
   let prohibited = false;
   let mutation = false,
-    expectedMutation: string | null = null;
+    expectedMutation: string | null = null,
+    // REV2: the status ID the expected mutation must carry in its body.
+    expectedTarget: string | null = null,
+    wrongTarget = false;
+  let rejectTarget: (error: CliError) => void = () => {};
+  const targetStop = new Promise<never>((_resolve, reject) => {
+    rejectTarget = reject;
+  });
+  void targetStop.catch(() => undefined);
   const pending = new Set<Promise<void>>();
   const requestIds = new WeakMap<object, BrowserRequest>();
   const abortedHosts: Record<string, number> = {};
@@ -175,6 +183,19 @@ export async function pageDriver(options: {
         await route.abort('blockedbyclient');
         return;
       }
+      // REV2: the expected deletion must name the planned status itself.
+      const operation = url.pathname.split('/').at(-1);
+      if (
+        (operation === 'DeleteTweet' || operation === 'DeleteRetweet') &&
+        (operation !== expectedMutation ||
+          !expectedTarget ||
+          !mutationTarget(operation, request.postData(), expectedTarget))
+      ) {
+        wrongTarget = true;
+        rejectTarget(new CliError('X_MUTATION_TARGET'));
+        await route.abort('blockedbyclient');
+        return;
+      }
     }
     await route.fallback();
   });
@@ -220,6 +241,7 @@ export async function pageDriver(options: {
     if (projectionError) throw projectionError;
     if (checkStop && options.signal?.aborted) throw new CliError('CANCELLED');
     if (mutation) throw new CliError('UNEXPECTED_ACTION');
+    if (wrongTarget) throw new CliError('X_MUTATION_TARGET');
     if (prohibited || platform?.isClosed())
       throw new CliError('PLATFORM_CHECK');
     // The account and language read-backs stay possible after a tab stop.
@@ -376,6 +398,7 @@ export async function pageDriver(options: {
           'marker-rate-limit',
         );
       expectedMutation = operation;
+      expectedTarget = id;
       let receipt:
         | { method: string; path: string; status: number; shape: string[] }
         | undefined;
@@ -384,13 +407,15 @@ export async function pageDriver(options: {
           await Promise.race([
             final.click({ timeout: options.responseTimeoutMs }),
             rateStop,
+            targetStop,
           ]);
         } catch (error) {
           if (error instanceof CliError) throw error;
-          await Promise.race([response, rateStop]);
+          await Promise.race([response, rateStop, targetStop]);
           return { state: 'ambiguous', code: 'CLICK_INTERRUPTED' };
         }
-        const answer = await Promise.race([response, rateStop]);
+        const answer = await Promise.race([response, rateStop, targetStop]);
+        if (wrongTarget) throw new CliError('X_MUTATION_TARGET');
         if (!answer || current.isClosed() || current.url() !== startingUrl)
           return { state: 'ambiguous', code: 'RESPONSE_UNKNOWN' };
         receipt = {
@@ -447,6 +472,7 @@ export async function pageDriver(options: {
         };
       } finally {
         expectedMutation = null;
+        expectedTarget = null;
       }
     },
     async flush() {

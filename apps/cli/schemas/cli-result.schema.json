@@ -442,6 +442,20 @@
             {
               "type": "object",
               "properties": {
+                "code": { "type": "string", "const": "X_MUTATION_TARGET" },
+                "message": {
+                  "type": "string",
+                  "const": "An X deletion request did not name exactly the planned post. It was blocked, the run stopped and nothing was retried."
+                },
+                "exitCode": { "type": "number", "const": 1 },
+                "retryable": { "type": "boolean", "const": false }
+              },
+              "required": ["code", "message", "exitCode", "retryable"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
                 "code": { "type": "string", "const": "DELETE_ORDER_INVALID" },
                 "message": {
                   "type": "string",

@@ -163,6 +163,12 @@ export const CLI_ERRORS = {
     exitCode: 1,
     retryable: false,
   },
+  X_MUTATION_TARGET: {
+    message:
+      'An X deletion request did not name exactly the planned post. It was blocked, the run stopped and nothing was retried.',
+    exitCode: 1,
+    retryable: false,
+  },
   DELETE_ORDER_INVALID: {
     message:
       "The written order must name delete-x, the expected X account, a valid date, the person's statement and its source, and acceptCanary true. It can only lower perDay.",

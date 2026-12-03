@@ -5,11 +5,13 @@ import {
   accountFromProfileLinks,
   confirmationText,
   confirmed,
-  focalArticle,
+  focalDecision,
+  GONE_SETTLE_MS,
   GONE_TEXT,
-  goneState,
+  goneDecision,
   PROFILE_LABEL,
   repostFrom,
+  statusUrlBound,
 } from './markup.ts';
 
 async function one(
@@ -182,55 +184,87 @@ export const xSelectors = {
     await this.rendered(
       page,
       this.focalLocator(page, id)
+        .or(this.newFocalLocator(page, id))
         .or(page.getByTestId('error-detail'))
         .or(notFound),
       timeoutMs,
     );
-    if (
-      goneState({
-        errorDetail: await page.getByTestId('error-detail').count(),
-        goneTexts: await notFound.count(),
-        idArticles: await this.focalLocator(page, id).count(),
-      })
-    )
-      return 'gone';
+    const read = async () => ({
+      errorDetail: await page.getByTestId('error-detail').count(),
+      tweetArticles: await page.locator('article[data-testid="tweet"]').count(),
+      articles: await page.locator('article, [role="article"]').count(),
+      goneTexts: await notFound.count(),
+      urlBound: statusUrlBound(page.url(), id),
+    });
+    const first = await read();
+    const decision = goneDecision(first);
+    // REV2: the new-markup gone needs the same facts after a settle wait.
+    if (decision === 'gone-new') {
+      await page.waitForTimeout(GONE_SETTLE_MS);
+      await this.check(page);
+      if (goneDecision(await read()) === 'gone-new') return 'gone';
+    } else if (decision === 'gone-former') return 'gone';
     await this.focal(page, id);
     return 'present';
   },
   /**
-   * Articles (with or without data-testid) that link to the id. The former
-   * markup needs the link to hold a <time>; the new markup has none.
+   * The former focal locator, unchanged since b33266e: a tweet-testid
+   * article holding a timed link to the id. The originals fill uses it too.
    */
   focalLocator(page: Page, id: string): Locator {
     if (!/^\d{1,40}$/.test(id))
       throw new CliError('PLATFORM_CHECK', undefined, undefined, 'bad-id');
-    return page.locator('article').filter({
+    return page.locator('article[data-testid="tweet"]').filter({
+      has: page
+        .locator(`a[href$="/status/${id}"]`)
+        .filter({ has: page.locator('time') }),
+    });
+  },
+  /** X-UMBAU-1: articles without the tweet testid that link to the id. */
+  newFocalLocator(page: Page, id: string): Locator {
+    if (!/^\d{1,40}$/.test(id))
+      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'bad-id');
+    return page.locator('article:not([data-testid="tweet"])').filter({
       has: page.locator(`a[href$="/status/${id}"]`),
     });
   },
-  /** The single focal article; the decision is focalArticle() in markup.ts. */
+  /**
+   * The single focal article as a strict locator, never nth(): a later click
+   * through it fails if a second article matches. Any tweet-testid article on
+   * the page selects the former rule alone (focalDecision in markup.ts).
+   */
   async focal(page: Page, id: string): Promise<Locator> {
-    const articles = this.focalLocator(page, id);
-    const count = await articles.count();
-    if (count > 20)
-      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
-    const facts = [];
-    for (let index = 0; index < count; index++) {
-      const article = articles.nth(index);
-      const links = article.locator(`a[href$="/status/${id}"]`);
-      facts.push({
-        tweetTestId: (await article.getAttribute('data-testid')) === 'tweet',
-        idLinks: await links.count(),
-        idTimeLinks: await links.filter({ has: page.locator('time') }).count(),
-      });
+    const former = this.focalLocator(page, id),
+      fresh = this.newFocalLocator(page, id);
+    const tweetArticles = await page
+      .locator('article[data-testid="tweet"]')
+      .count();
+    if (tweetArticles) {
+      // The former rule, exactly as at b33266e.
+      const post = await one(former, 'focal-count');
+      await one(
+        post
+          .locator(`a[href$="/status/${id}"]`)
+          .filter({ has: page.locator('time') }),
+        'focal-time',
+      );
+      return post;
     }
-    const chosen = focalArticle(facts);
-    if ('reason' in chosen)
-      throw new CliError('PLATFORM_CHECK', undefined, undefined, chosen.reason);
-    const post = articles.nth(chosen.index);
-    if (!(await post.isVisible()))
+    const decision = focalDecision({
+      tweetArticles,
+      newMatches: await fresh.count(),
+      newIdLinks: await fresh.locator(`a[href$="/status/${id}"]`).count(),
+    });
+    if (decision !== 'new')
+      throw new CliError(
+        'PLATFORM_CHECK',
+        undefined,
+        undefined,
+        decision === 'former' ? 'focal-count' : decision.reason,
+      );
+    if (!(await fresh.isVisible()))
       throw new CliError('PLATFORM_CHECK', undefined, undefined, 'hidden');
-    return post;
+    return fresh;
   },
   /** The focal post's own status link: the timed one, else the only one. */
   async focalLink(page: Page, id: string): Promise<string | null> {
@@ -244,19 +278,33 @@ export const xSelectors = {
   async repostState(page: Page, id: string) {
     const post = await this.focal(page, id);
     const labelled = post.locator('[aria-label]');
-    const labels: string[] = [];
+    const controls: { label: string; pressed: string | null }[] = [];
     const count = Math.min(await labelled.count(), 40);
-    for (let index = 0; index < count; index++)
-      labels.push((await labelled.nth(index).getAttribute('aria-label')) ?? '');
+    for (let index = 0; index < count; index++) {
+      const control = labelled.nth(index);
+      controls.push({
+        label: (await control.getAttribute('aria-label')) ?? '',
+        pressed: await control.getAttribute('aria-pressed'),
+      });
+    }
     return repostFrom({
       unretweet: await post.getByTestId('unretweet').count(),
       retweet: await post.getByTestId('retweet').count(),
-      labels,
+      controls,
     });
   },
-  async more(page: Page, id: string) {
+  async more(page: Page, id: string, timeoutMs = 5000) {
     await this.check(page);
-    return button(await this.focal(page, id), 'caret', /^(More|Mehr)$/);
+    const post = await this.focal(page, id);
+    // REV2 (optional): a More control that renders after the article link
+    // is waited for; the single-control check below is unchanged.
+    await post
+      .getByTestId('caret')
+      .or(post.getByRole('button', { name: /^(More|Mehr)$/, exact: true }))
+      .first()
+      .waitFor({ state: 'visible', timeout: timeoutMs })
+      .catch(() => undefined);
+    return button(post, 'caret', /^(More|Mehr)$/);
   },
   async deleteMenu(page: Page) {
     await this.check(page);

@@ -14,62 +14,64 @@ import type { PlatformCheckReason } from '../../cli/errors.ts';
  * where a signed-in page names the account.
  */
 
-/** What the selectors read about one <article> on a status page. */
-export interface ArticleFacts {
-  /** data-testid="tweet" (the former markup). */
-  tweetTestId: boolean;
-  /** Links whose href ends with /status/<id>. */
-  idLinks: number;
-  /** Of those, links that contain a <time> element (the former markup). */
-  idTimeLinks: number;
-}
 /**
- * The focal article. The former markup decides when any article carries
- * data-testid="tweet" with a timed link to the id: exactly one such article
- * and exactly one timed link. Otherwise the new markup: exactly one article
- * holds a link to the id, and exactly one such link.
+ * REV2: which focal rule applies. Any article with data-testid="tweet" on
+ * the page selects the former rule alone (the selectors run it exactly as at
+ * b33266e). Otherwise the new rule: exactly one testid-less article links to
+ * the id, with exactly one such link; the caller then uses that article's
+ * strict locator, which stays bound to a single match at click time.
  */
-export function focalArticle(
-  articles: readonly ArticleFacts[],
-):
-  | { index: number }
+export function focalDecision(facts: {
+  tweetArticles: number;
+  newMatches: number;
+  newIdLinks: number;
+}):
+  | 'former'
+  | 'new'
   | { reason: Extract<PlatformCheckReason, 'focal-count' | 'focal-time'> } {
-  const old = articles
-    .map((article, index) => ({ article, index }))
-    .filter(({ article }) => article.tweetTestId && article.idTimeLinks > 0);
-  if (old.length) {
-    if (old.length !== 1) return { reason: 'focal-count' };
-    return old[0]!.article.idTimeLinks === 1
-      ? { index: old[0]!.index }
-      : { reason: 'focal-time' };
-  }
-  const found = articles
-    .map((article, index) => ({ article, index }))
-    .filter(({ article }) => article.idLinks > 0);
-  if (found.length !== 1) return { reason: 'focal-count' };
-  return found[0]!.article.idLinks === 1
-    ? { index: found[0]!.index }
-    : { reason: 'focal-time' };
+  if (facts.tweetArticles > 0) return 'former';
+  if (facts.newMatches !== 1) return { reason: 'focal-count' };
+  return facts.newIdLinks === 1 ? 'new' : { reason: 'focal-time' };
 }
 
 /** The exact texts of a status page whose post is gone (unchanged list). */
 export const GONE_TEXT =
   /^(This Post was deleted by the Post author\.?|This Post doesn’t exist\.?|This Post doesn't exist\.?|Dieser Post wurde vom Autor gelöscht\.?|Dieser Post existiert nicht\.?)$/;
+/** REV2: the settle wait between the two reads of a new-markup gone page. */
+export const GONE_SETTLE_MS = 1500;
+/** The page URL still points at /<name>/status/<id> or /i/web/status/<id>. */
+export function statusUrlBound(url: string, id: string): boolean {
+  try {
+    return new RegExp(`^/(?:[A-Za-z0-9_]{1,50}|i/web)/status/${id}/?$`).test(
+      new URL(url).pathname,
+    );
+  } catch {
+    return false;
+  }
+}
 /**
- * A gone status page. Former: exactly one error-detail element and one exact
- * gone text. New: no error-detail element, no article linking to the id and
- * exactly one element with an exact gone text. The caller has bound the URL
- * to the id. The new texts are unmeasured; a different text is not gone.
+ * A gone status page (REV2). Former markers present (an error-detail or a
+ * tweet-testid article): the former rule alone, exactly one error-detail and
+ * one exact gone text, as at b33266e. Otherwise new markup: no post on the
+ * page at all (no article, no role=article), exactly one exact gone text and
+ * the URL still bound to the id; the caller must see the same on a second
+ * read after GONE_SETTLE_MS. A deleted parent's tombstone above a live reply
+ * therefore is never gone. Anything else is not gone.
  */
-export function goneState(facts: {
+export function goneDecision(facts: {
   errorDetail: number;
+  tweetArticles: number;
+  articles: number;
   goneTexts: number;
-  idArticles: number;
-}): boolean {
-  if (facts.errorDetail === 1) return facts.goneTexts === 1;
-  return (
-    facts.errorDetail === 0 && facts.goneTexts === 1 && facts.idArticles === 0
-  );
+  urlBound: boolean;
+}): 'gone-former' | 'gone-new' | 'not-gone' {
+  if (facts.errorDetail > 0 || facts.tweetArticles > 0)
+    return facts.errorDetail === 1 && facts.goneTexts === 1
+      ? 'gone-former'
+      : 'not-gone';
+  return facts.articles === 0 && facts.goneTexts === 1 && facts.urlBound
+    ? 'gone-new'
+    : 'not-gone';
 }
 
 /**
@@ -101,7 +103,8 @@ export function authorFromHref(href: string | null, id: string): string | null {
 export function repostFrom(facts: {
   unretweet: number;
   retweet: number;
-  labels: readonly string[];
+  /** REV2: each labelled control with its aria-pressed value, or null. */
+  controls: readonly { label: string; pressed: string | null }[];
 }): 'on' | 'off' | 'unknown' {
   if (facts.unretweet || facts.retweet)
     return facts.unretweet === 1 && facts.retweet === 0
@@ -109,13 +112,51 @@ export function repostFrom(facts: {
       : facts.retweet === 1 && facts.unretweet === 0
         ? 'off'
         : 'unknown';
-  const on = facts.labels.filter((label) =>
+  const on = facts.controls.filter(({ label }) =>
       /^(Reposted|Repostet)$/.test(label),
     ),
-    off = facts.labels.filter((label) => /^(Repost|Reposten)$/.test(label));
-  if (on.length === 1 && off.length === 0) return 'on';
-  if (off.length === 1 && on.length === 0) return 'off';
+    off = facts.controls.filter(({ label }) =>
+      /^(Repost|Reposten)$/.test(label),
+    );
+  // aria-pressed="true" means reposted: it confirms an on label and makes an
+  // off label disagree; aria-pressed="false" contradicts an on label.
+  if (on.length === 1 && off.length === 0)
+    return on[0]!.pressed === 'false' ? 'unknown' : 'on';
+  if (off.length === 1 && on.length === 0)
+    return off[0]!.pressed === 'true' ? 'unknown' : 'off';
   return 'unknown';
+}
+
+/**
+ * REV2: whether a DeleteTweet or DeleteRetweet request targets exactly the
+ * planned status. X's web client sends {"variables":{"tweet_id":"<id>",...}}
+ * for DeleteTweet and {"variables":{"source_tweet_id":"<id>",...}} for
+ * DeleteRetweet (key names to be confirmed at a real deletion, X-READ-2).
+ * A missing, unparsable or different value is not the planned target.
+ */
+export function mutationTarget(
+  operation: 'DeleteTweet' | 'DeleteRetweet',
+  body: string | null,
+  id: string,
+): boolean {
+  if (!body || body.length > 65536) return false;
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const variables =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as { variables?: unknown }).variables
+      : undefined;
+  if (!variables || typeof variables !== 'object' || Array.isArray(variables))
+    return false;
+  const key = operation === 'DeleteTweet' ? 'tweet_id' : 'source_tweet_id';
+  const target = (variables as Record<string, unknown>)[key];
+  return (
+    typeof target === 'string' && /^\d{1,40}$/.test(target) && target === id
+  );
 }
 
 /** The exact confirmation texts (unchanged). */

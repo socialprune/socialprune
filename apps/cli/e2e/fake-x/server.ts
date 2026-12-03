@@ -24,7 +24,11 @@ export type Variant =
   | 'external'
   | 'mutation'
   // X-OHNEKLICK-1: the answer and the page confirm, but the post stays.
-  | 'still-present';
+  | 'still-present'
+  // X-UMBAU-1 REV2: the page's delete request names another status ID.
+  | 'wrong-target'
+  // REV2: a deleted parent's tombstone above the live post.
+  | 'tombstone';
 export async function fakeX(port = TEST_PORTS.x) {
   const variants = new Map<string, Variant>();
   const scripts = new Map<string, string>();
@@ -97,7 +101,14 @@ export async function fakeX(port = TEST_PORTS.x) {
         bytes += part.toString();
       });
       request.on('end', () => {
-        const value = JSON.parse(bytes) as { id: string };
+        // X-UMBAU-1 REV2: the body as X's web client sends it, with the
+        // status ID in variables.tweet_id or variables.source_tweet_id.
+        const sent = JSON.parse(bytes) as {
+          variables?: { tweet_id?: string; source_tweet_id?: string };
+        };
+        const value = {
+          id: sent.variables?.tweet_id ?? sent.variables?.source_tweet_id ?? '',
+        };
         requests[requests.length - 1]!.id = value.id;
         const variant = variants.get(value.id) ?? 'success';
         for (const [name, header] of Object.entries(
@@ -187,8 +198,8 @@ export async function fakeX(port = TEST_PORTS.x) {
     const repostOff = german ? 'Reposten' : 'Repost';
     const buttons = newMarkup
       ? repost
-        ? `<button aria-label="${undone.has(id) ? repostOff : name.repost}" id="repost"><span>12</span></button>`
-        : `<button aria-label="${name.more}" id="more"><svg></svg></button><button aria-label="${repostOff}"><span>3</span></button>`
+        ? `<button aria-label="${undone.has(id) ? repostOff : name.repost}" aria-pressed="${undone.has(id) ? 'false' : 'true'}" id="repost"><span>12</span></button>`
+        : `<button aria-label="${name.more}" id="more"><svg></svg></button><button aria-label="${repostOff}" aria-pressed="false"><span>3</span></button>`
       : repost
         ? undone.has(id)
           ? `<button ${attr('retweet')} id="repost">Repost</button>`
@@ -200,7 +211,7 @@ export async function fakeX(port = TEST_PORTS.x) {
         : `<article data-testid="tweet"><a href="/other/status/${2000 + index}"><time>2020</time></a><p data-testid="tweetText">Generated other post</p><button data-testid="caret" onclick="window.decoyClicked=true">${name.more}</button><button data-testid="unretweet" onclick="window.decoyClicked=true">${name.repost}</button></article>`,
     ).join('');
     const focal = newMarkup
-      ? `<main><article><a href="/${handle}">Generated account</a><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><a href="/${handle}/status/${pageId}/analytics">Views</a><div>Generated post ${id}</div>${buttons}</article></main>`
+      ? `<main>${variant === 'tombstone' ? `<div><span>${german ? 'Dieser Post wurde vom Autor gelöscht.' : 'This Post was deleted by the Post author.'}</span></div>` : ''}<article><a href="/${handle}">Generated account</a><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><a href="/${handle}/status/${pageId}/analytics">Views</a><div>Generated post ${id}</div>${buttons}</article></main>`
       : `<article data-testid="tweet"><a href="/${handle}/status/${pageId}"><time>2020-01-01</time></a><p data-testid="tweetText">Generated post ${id}</p>${buttons}</article>`;
     const menu = newMarkup
       ? `<div role="menu" id="menu" hidden><div role="menuitem" tabindex="0" id="delete">${repost ? name.undo : name.delete}</div></div>`
@@ -210,7 +221,7 @@ export async function fakeX(port = TEST_PORTS.x) {
       : '<div data-testid="toast" hidden id="toast"></div>';
     response.end(`<!doctype html><html><body>${account}${other}${focal}${menu}<div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div>${toast}<script>
     const menu=document.getElementById('menu'), dialog=document.getElementById('dialog'), toast=document.getElementById('toast');
-    async function send(){ const r=await fetch('/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'${id}'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
+    async function send(){ const r=await fetch('/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variables:{${repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' ? '9999' : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
     document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>menu.hidden=false;
     document.getElementById('delete').onclick=${repost ? 'send' : '()=>{menu.hidden=true;dialog.hidden=false;}'};
     document.getElementById('confirm').onclick=send;

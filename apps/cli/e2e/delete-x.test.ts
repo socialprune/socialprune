@@ -859,8 +859,48 @@ test('D6 point 2 fake X confirmed deletion plus late report failure durably rese
     expect((await h.store.browserJournal()).attempts.at(-1)).toMatchObject({
       state: 'deleted',
     });
+    expect(fake.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
   } finally {
-    vi.restoreAllMocks();
+    await h.close();
+  }
+});
+test.each([false, true])(
+  'X-UMBAU-1 REV2 a delete request naming another post is blocked and stops the run, new markup %s',
+  async (newMarkup) => {
+    const h = await harness(['1001', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(newMarkup);
+    fake.variants.set('1001', 'wrong-target');
+    try {
+      await expect(h.launch()).rejects.toMatchObject({
+        code: 'X_MUTATION_TARGET',
+      });
+      // The aborted request never reached the fake, and nothing is gone.
+      expect(
+        fake.requests.filter(
+          (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+        ),
+      ).toHaveLength(0);
+      expect(fake.gone.size).toBe(0);
+      expect(h.notices).toContain('Stop detail: X_MUTATION_TARGET\n');
+    } finally {
+      await h.close();
+    }
+  },
+);
+test('X-UMBAU-1 REV2 new markup: a deleted parent tombstone above a live post is present, not gone', async () => {
+  const h = await harness(['1001', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.variants.set('1001', 'tombstone');
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 1, endReason: 'done' });
+    expect(
+      (await h.store.browserJournal()).attempts.map((a) => a.state),
+    ).toEqual(['sending', 'deleted']);
+  } finally {
     await h.close();
   }
 });

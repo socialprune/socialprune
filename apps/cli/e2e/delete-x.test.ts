@@ -904,6 +904,82 @@ test('X-UMBAU-1 REV2 new markup: a deleted parent tombstone above a live post is
     await h.close();
   }
 });
+// X-UMBAU-1 REV3 (X-READ-2, card C-1931 A): his X in German; the repost
+// page and the gone page in their measured shapes.
+test('X-UMBAU-1 REV3 German new markup: the undo names the original post and the run passes both canary checks', async () => {
+  const h = await harness(['1001', '1002', '1003', '1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 4, endReason: 'done' });
+    const undo = fake.requests.find(
+      (r) => r.method === 'POST' && r.path.endsWith('/DeleteRetweet'),
+    );
+    expect(undo).toMatchObject({ id: '1004', target: '71004' });
+    const run = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+      canaryChecks: { action: string; result: string }[];
+    };
+    expect(run.canaryChecks.map((c) => [c.action, c.result])).toEqual([
+      ['delete-post', 'passed'],
+      ['undo-repost', 'passed'],
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 REV3 German new markup: an undo naming the repost ID instead of the original is blocked', async () => {
+  const h = await harness(['1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1004', 'repost-id-source');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'X_MUTATION_TARGET',
+    });
+    expect(
+      fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      ),
+    ).toHaveLength(0);
+    expect(fake.gone.size).toBe(0);
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 REV3 German new markup: a page whose not-found text arrives late is read as not found', async () => {
+  const h = await harness(['1001']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1001', 'not-found');
+  try {
+    expect(await h.launch()).toMatchObject({ endReason: 'done' });
+    expect(
+      (await h.store.browserJournal()).attempts.map((a) => a.state),
+    ).toEqual(['not-found']);
+    expect(fake.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 REV3 German new markup: a live reply under a deleted parent is present, not gone', async () => {
+  const h = await harness(['1001', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1001', 'tombstone');
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 1, endReason: 'done' });
+  } finally {
+    await h.close();
+  }
+});
 
 test('D7 A focal-count stop does not set a warning gate and a same-day corrected plan can start', async () => {
   const h = await harness(['1004']);

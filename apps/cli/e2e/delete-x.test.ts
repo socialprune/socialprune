@@ -32,6 +32,7 @@ import {
   STORE_CONTRACT_CHECKS,
 } from '@socialprune/core/workspace/store-contract';
 import { InstagramContextWriter } from '@socialprune/core/workspace/instagram-context-writer';
+import type { DeleteOrder } from '../src/browser/x/delete-order.ts';
 
 let fake: Awaited<ReturnType<typeof fakeX>>;
 beforeAll(async () => {
@@ -104,6 +105,10 @@ async function harness(
   });
   fake.variants.clear();
   fake.gone.clear();
+  fake.undone.clear();
+  fake.linked.clear();
+  fake.setKeepOriginalOnUndo(false);
+  let order: DeleteOrder | undefined;
   fake.requests.length = 0;
   fake.rateHeaders.clear();
   fake.setHandle(FIXTURE.account.handle);
@@ -144,6 +149,7 @@ async function harness(
         signal: controller.signal,
         now: () => new Date(now),
         notice: (text) => notices.push(text),
+        ...(order ? { order } : {}),
       },
       {
         pace,
@@ -308,6 +314,10 @@ async function harness(
     },
     holdWindowOpen() {
       holdClose = true;
+    },
+    /** X-OHNEKLICK-1: the person's written order for the next launch. */
+    setOrder(value: DeleteOrder | undefined) {
+      order = value;
     },
     restoreTabs(count: number) {
       restoredTabs = count;
@@ -2222,6 +2232,112 @@ test('CLI -> real IndexedDB -> CLI backup preserves ambiguous receipts and block
   } finally {
     await browser?.close();
     await restored?.close();
+    await h.close();
+  }
+});
+
+/** X-OHNEKLICK-1: the person's written delete-x order, generated. */
+const generatedOrder: DeleteOrder = {
+  value: {
+    scope: 'delete-x',
+    account: FIXTURE.account.handle,
+    givenAt: '2026-10-11T11:00:00Z',
+    statement: 'Generated statement of the person',
+    source: 'generated card answer',
+    acceptCanary: true,
+  },
+  sha256: 'c'.repeat(64),
+};
+const statusReads = (id: string) =>
+  fake.requests.filter((r) => r.method === 'GET' && r.id === id).length;
+test('X-OHNEKLICK-1 with a written order the run starts without Start and checks both canaries itself', async () => {
+  const h = await harness(['1001', '1002', '1003', '1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setKeepOriginalOnUndo(true);
+  try {
+    // No click at all: not Start, not Continue.
+    expect(await h.launch()).toMatchObject({ completed: 4, endReason: 'done' });
+    expect(h.notices.join('')).toContain('stands in for Start');
+    expect(h.notices.join('')).not.toContain('Click Start');
+    const run = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+      pageOpens: number;
+      acceptedBy: string;
+      canaryChecks: { action: string; neighbours: number; result: string }[];
+    };
+    expect(
+      run.canaryChecks.map((c) => [c.action, c.neighbours, c.result]),
+    ).toEqual([
+      ['delete-post', 1, 'passed'],
+      ['undo-repost', 1, 'passed'],
+    ]);
+    expect(run).toMatchObject({ acceptedBy: 'automatic-check', pageOpens: 10 });
+    // The kept neighbour 1005 is read before and after each canary.
+    expect(statusReads('1005')).toBe(4);
+    expect(fake.gone.has('1005')).toBe(false);
+    expect(fake.undone.has('1004')).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+test('X-OHNEKLICK-1 a canary still present after its confirmed deletion stops the run with canary-present', async () => {
+  const h = await harness(['1001', '1002', '1003', '1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.variants.set('1001', 'still-present');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'X_CANARY_CHECK_FAILED',
+    });
+    expect(h.notices).toContain('Stop detail: canary-present\n');
+    expect(
+      fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      ),
+    ).toHaveLength(1);
+    const run = (await h.store.browserJournal()).runs.at(-1)!;
+    expect(run.endReason).toBe('error');
+    expect(await h.structureReport(run.runId)).toMatchObject({
+      stop: { code: 'X_CANARY_CHECK_FAILED', reason: 'canary-present' },
+    });
+  } finally {
+    await h.close();
+  }
+});
+test('X-OHNEKLICK-1 a neighbour that disappears with the canary stops the run with neighbour-gone', async () => {
+  const h = await harness(['1001', '1002', '1003', '1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.linked.set('1001', '1005');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'X_CANARY_CHECK_FAILED',
+    });
+    expect(h.notices).toContain('Stop detail: neighbour-gone\n');
+    expect(
+      fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+test('X-OHNEKLICK-1 without an order the run still waits for Start and opens no X page', async () => {
+  const h = await harness(['1001', '1005']);
+  try {
+    const running = h.launch();
+    await h.local();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(fake.requests).toEqual([]);
+    expect((await h.store.browserJournal()).runs).toEqual([]);
+    expect(h.notices.join('')).toContain('Click Start in that window.');
+    await h.click('Stop');
+    expect(await running).toMatchObject({
+      completed: 0,
+      endReason: 'stopped-by-person',
+    });
+  } finally {
     await h.close();
   }
 });

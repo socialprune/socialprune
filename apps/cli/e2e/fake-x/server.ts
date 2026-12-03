@@ -22,12 +22,20 @@ export type Variant =
   | 'shape'
   | 'wrong-id'
   | 'external'
-  | 'mutation';
+  | 'mutation'
+  // X-OHNEKLICK-1: the answer and the page confirm, but the post stays.
+  | 'still-present';
 export async function fakeX(port = TEST_PORTS.x) {
   const variants = new Map<string, Variant>();
   const scripts = new Map<string, string>();
   const rateHeaders = new Map<string, Record<string, string>>();
   const gone = new Set<string>();
+  // X-OHNEKLICK-1: an undone repost keeps its original with the repost off
+  // (opt-in, so the existing cases keep their not-found page), and a
+  // deletion may take another post with it.
+  const undone = new Set<string>();
+  const linked = new Map<string, string>();
+  let keepOriginalOnUndo = false;
   const requests: {
     method: string;
     path: string;
@@ -107,7 +115,13 @@ export async function fakeX(port = TEST_PORTS.x) {
           );
           return;
         }
-        if (variant !== 'unconfirmed') gone.add(value.id);
+        const undo = path.endsWith('/DeleteRetweet');
+        if (undo && keepOriginalOnUndo && variant !== 'unconfirmed')
+          undone.add(value.id);
+        else if (variant !== 'unconfirmed' && variant !== 'still-present')
+          gone.add(value.id);
+        const other = linked.get(value.id);
+        if (other && variant !== 'unconfirmed') gone.add(other);
         response.end(
           JSON.stringify(
             variant === 'shape'
@@ -156,14 +170,16 @@ export async function fakeX(port = TEST_PORTS.x) {
     const name = names();
     const repost = FIXTURE.rows.find((row) => row.id === id)?.kind === 'repost';
     const buttons = repost
-      ? `<button ${attr('unretweet')} id="repost">${name.repost}</button>`
+      ? undone.has(id)
+        ? `<button ${attr('retweet')} id="repost">Repost</button>`
+        : `<button ${attr('unretweet')} id="repost">${name.repost}</button>`
       : `<button ${attr('caret')} id="more">${name.more}</button>`;
     const other = Array.from(
       { length: articleCount - 1 },
       (_, index) =>
         `<article data-testid="tweet"><a href="/other/status/${2000 + index}"><time>2020</time></a><p data-testid="tweetText">Generated other post</p><button data-testid="caret" onclick="window.decoyClicked=true">${name.more}</button><button data-testid="unretweet" onclick="window.decoyClicked=true">${name.repost}</button></article>`,
     ).join('');
-    response.end(`<!doctype html><html><body>${account}${other}<article data-testid="tweet"><a href="/fixture/status/${pageId}"><time>2020-01-01</time></a><p data-testid="tweetText">Generated post ${id}</p>${buttons}</article><div id="menu" hidden><button role="menuitem" ${attr(repost ? 'unretweetConfirm' : 'delete')} id="delete">${repost ? name.undo : name.delete}</button></div><div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div><div data-testid="toast" hidden id="toast"></div><script>
+    response.end(`<!doctype html><html><body>${account}${other}<article data-testid="tweet"><a href="/${handle}/status/${pageId}"><time>2020-01-01</time></a><p data-testid="tweetText">Generated post ${id}</p>${buttons}</article><div id="menu" hidden><button role="menuitem" ${attr(repost ? 'unretweetConfirm' : 'delete')} id="delete">${repost ? name.undo : name.delete}</button></div><div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div><div data-testid="toast" hidden id="toast"></div><script>
     const menu=document.getElementById('menu'), dialog=document.getElementById('dialog'), toast=document.getElementById('toast');
     async function send(){ const r=await fetch('/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'${id}'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
     document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>menu.hidden=false;
@@ -188,7 +204,12 @@ export async function fakeX(port = TEST_PORTS.x) {
     scripts,
     rateHeaders,
     gone,
+    undone,
+    linked,
     requests,
+    setKeepOriginalOnUndo(value: boolean) {
+      keepOriginalOnUndo = value;
+    },
     setLanguage(de: boolean) {
       german = de;
     },

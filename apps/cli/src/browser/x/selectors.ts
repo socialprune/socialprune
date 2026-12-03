@@ -118,6 +118,27 @@ export const xSelectors = {
         .or(page.locator('main')),
       timeoutMs,
     );
+    // REV1 (fake-X job 3041): <main> renders before a script-rendered account
+    // switcher, so the page could read as "no switcher" while the former
+    // markup was still loading. Wait for the switcher or a profile link
+    // itself; only when neither shows does the run stop as account-handle.
+    const named = await page
+      .getByTestId('SideNav_AccountSwitcher_Button')
+      .or(this.profileLinks(page))
+      .first()
+      .waitFor({ state: 'visible', timeout: timeoutMs })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (!named)
+      throw new CliError(
+        'PLATFORM_CHECK',
+        undefined,
+        undefined,
+        'account-handle',
+      );
+    await this.check(page);
     if (!(await page.getByTestId('SideNav_AccountSwitcher_Button').count())) {
       // New markup: no account switcher. Only an exact profile link names
       // the account; anything else stops as account-handle.

@@ -659,9 +659,9 @@ export class BrowserOutcomeWriter {
   async finish(run: BrowserRun): Promise<void> {
     if (!run.endedAt || !run.endReason) throw new CliError('WORKSPACE_INVALID');
     await this.transact(async (tx) => {
-      const prior = readJournal(this.db).runs.find(
-        (value) => value.runId === run.runId,
-      );
+      // The stored run itself: journal views add CLI-local order audit
+      // fields (X-OHNEKLICK-1), which are no part of the run record.
+      const prior = await tx.browserRuns.get(run.runId);
       run = {
         ...run,
         ...(prior?.instagramWarning
@@ -1106,6 +1106,74 @@ export class BrowserOutcomeWriter {
             orderSha256: sha256,
           }),
         );
+    });
+  }
+  /**
+   * X-OHNEKLICK-1: the written delete-x order that stood in for Start, by
+   * hash only. CLI-local, like the fill and reading orders.
+   */
+  async recordDeleteOrder(runId: string, sha256: string): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(sha256))
+      throw new CliError('DELETE_ORDER_INVALID');
+    await this.transact(async (tx) => {
+      const run = await tx.browserRuns.get(runId);
+      if (run?.platform !== 'x' || run.mode !== 'delete' || run.endedAt)
+        throw new CliError('DELETE_ORDER_INVALID');
+      this.db
+        .prepare('INSERT INTO browser_order_audit VALUES(?,?,?,NULL,?)')
+        .run(
+          runId,
+          'agent-on-order',
+          sha256,
+          JSON.stringify({
+            scope: 'delete-x',
+            startedBy: 'agent-on-order',
+            orderSha256: sha256,
+            standsInFor: 'start',
+            canaryChecks: [],
+          }),
+        );
+    });
+  }
+  /**
+   * X-OHNEKLICK-1: one automatic canary check, counts and closed tokens
+   * only. A passed check marks the order's run as accepted by the check.
+   */
+  async recordDeleteCanaryCheck(
+    runId: string,
+    check: {
+      action: 'delete-post' | 'undo-repost';
+      at: string;
+      neighbours: number;
+      /** `passed` or a closed canary-check reason token. */
+      result: string;
+    },
+  ): Promise<void> {
+    await this.transact(async () => {
+      const row = this.db
+        .prepare('SELECT data FROM browser_order_audit WHERE run_id=?')
+        .get(runId);
+      if (!row) throw new CliError('DELETE_ORDER_INVALID');
+      const data = JSON.parse(String(row.data)) as {
+        scope?: string;
+        canaryChecks?: unknown[];
+      };
+      if (data.scope !== 'delete-x') throw new CliError('DELETE_ORDER_INVALID');
+      const passed = check.result === 'passed';
+      this.db
+        .prepare(
+          'UPDATE browser_order_audit SET accepted_by=coalesce(accepted_by,?),data=? WHERE run_id=?',
+        )
+        .run(
+          passed ? 'automatic-check' : null,
+          JSON.stringify({
+            ...data,
+            canaryChecks: [...(data.canaryChecks ?? []), check],
+            ...(passed ? { acceptedBy: 'automatic-check' } : {}),
+          }),
+          runId,
+        );
+      await Promise.resolve();
     });
   }
   async recordContextAudit(

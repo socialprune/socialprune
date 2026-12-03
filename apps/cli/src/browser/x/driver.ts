@@ -42,6 +42,15 @@ export interface BrowserDriver {
   showConfirmation(url: string): Promise<void>;
   account(): Promise<string>;
   inspect(id: string): Promise<'present' | 'gone'>;
+  /** X-OHNEKLICK-1: the focal post's author from its own status link. */
+  owner?(
+    id: string,
+  ): Promise<{ state: 'gone' } | { state: 'present'; author: string | null }>;
+  /** X-OHNEKLICK-1: the focal post's repost state on its status page. */
+  repostState?(id: string): Promise<{
+    state: 'gone' | 'present';
+    repost: 'on' | 'off' | 'unknown';
+  }>;
   delete(
     id: string,
     action: 'delete-post' | 'undo-repost',
@@ -220,6 +229,54 @@ export async function pageDriver(options: {
     guard(checkStop);
     return platform;
   };
+  // One guarded status page read: the same navigation, URL check, render
+  // wait and sign-in, lock, limit and unknown-page stops for every caller.
+  const openStatus = async (id: string) => {
+    // Step boundary: no tab outside this run may remain in its window.
+    await pages.assertTabs();
+    const current = await page();
+    try {
+      await current.goto(statusUrl(id, options.origin), {
+        waitUntil: 'domcontentloaded',
+        timeout: 30_000,
+      });
+    } catch {
+      throw new CliError('PLATFORM_CHECK');
+    }
+    guard();
+    if (
+      new URL(current.url()).origin !== options.origin ||
+      !new URL(current.url()).pathname.endsWith(`/status/${id}`)
+    )
+      throw new CliError('PLATFORM_CHECK');
+    try {
+      const state = await Promise.race([
+        xSelectors.state(
+          current,
+          id,
+          Math.min(20_000, options.responseTimeoutMs),
+        ),
+        rateStop,
+      ]);
+      return { current, state };
+    } catch (error) {
+      if (
+        error instanceof CliError &&
+        error.code === 'PLATFORM_CHECK' &&
+        error.reason === 'render-timeout' &&
+        (await current
+          .locator('article[data-testid="tweet"] a[href*="/status/"] time')
+          .count())
+      )
+        throw new CliError(
+          'PLATFORM_CHECK',
+          undefined,
+          undefined,
+          'focal-count',
+        );
+      throw error;
+    }
+  };
   return {
     abortedHosts,
     rateWindows,
@@ -250,49 +307,36 @@ export async function pageDriver(options: {
       ]);
     },
     async inspect(id) {
-      // Step boundary: no tab outside this run may remain in its window.
-      await pages.assertTabs();
-      const current = await page();
-      try {
-        await current.goto(statusUrl(id, options.origin), {
-          waitUntil: 'domcontentloaded',
-          timeout: 30_000,
-        });
-      } catch {
-        throw new CliError('PLATFORM_CHECK');
-      }
-      guard();
-      if (
-        new URL(current.url()).origin !== options.origin ||
-        !new URL(current.url()).pathname.endsWith(`/status/${id}`)
-      )
-        throw new CliError('PLATFORM_CHECK');
-      try {
-        return await Promise.race([
-          xSelectors.state(
-            current,
-            id,
-            Math.min(20_000, options.responseTimeoutMs),
-          ),
-          rateStop,
-        ]);
-      } catch (error) {
-        if (
-          error instanceof CliError &&
-          error.code === 'PLATFORM_CHECK' &&
-          error.reason === 'render-timeout' &&
-          (await current
-            .locator('article[data-testid="tweet"] a[href*="/status/"] time')
-            .count())
-        )
-          throw new CliError(
-            'PLATFORM_CHECK',
-            undefined,
-            undefined,
-            'focal-count',
-          );
-        throw error;
-      }
+      return (await openStatus(id)).state;
+    },
+    async owner(id) {
+      const { current, state } = await openStatus(id);
+      if (state === 'gone') return { state };
+      const link = (await xSelectors.focal(current, id))
+        .locator(`a[href$="/status/${id}"]`)
+        .filter({ has: current.locator('time') });
+      const href =
+        (await link.count()) === 1 ? await link.getAttribute('href') : null;
+      const author =
+        /^\/([A-Za-z0-9_]{1,50})\/status\/\d{1,40}$/.exec(href ?? '')?.[1] ??
+        null;
+      return { state, author };
+    },
+    async repostState(id) {
+      const { current, state } = await openStatus(id);
+      if (state === 'gone') return { state, repost: 'unknown' as const };
+      const post = await xSelectors.focal(current, id);
+      const on = await post.getByTestId('unretweet').count(),
+        off = await post.getByTestId('retweet').count();
+      return {
+        state,
+        repost:
+          on === 1 && off === 0
+            ? ('on' as const)
+            : off === 1 && on === 0
+              ? ('off' as const)
+              : ('unknown' as const),
+      };
     },
     async delete(id, action) {
       guard();

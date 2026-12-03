@@ -44,6 +44,17 @@ import {
   requireXWarningFileClear,
   readXWarningFile,
 } from '../workspace/x-warning-file.ts';
+import {
+  CanaryCheckFailed,
+  canaryVerdict,
+  neighbourBeforeReason,
+  pickNeighbours,
+} from './x/delete-order.ts';
+import type {
+  CanaryRead,
+  DeleteOrder,
+  NeighbourRead,
+} from './x/delete-order.ts';
 
 export interface RunOptions {
   session?: RunSession;
@@ -60,6 +71,12 @@ export interface RunOptions {
   signal: AbortSignal;
   now(): Date;
   notice(text: string): void;
+  /**
+   * X-OHNEKLICK-1: the person's written delete-x order. It stands in for
+   * Start and lets an automatic check replace each canary's Continue. Only
+   * the CLI passes it; without it every wait stays as it was.
+   */
+  order?: DeleteOrder;
 }
 /** Injected dependencies are used only by the test entrypoint, never by CLI flags or environment. */
 export interface RunDependencies {
@@ -201,6 +218,7 @@ export async function runWithDependencies(
   let completed = 0;
   let rateLimited = false;
   let longWindow = false;
+  let canaryReason: string | null = null;
   const rateController = new AbortController();
   const waitSignal = AbortSignal.any([options.signal, rateController.signal]);
   let rejectRateLimit: (error: CliError) => void = () => {};
@@ -238,7 +256,10 @@ export async function runWithDependencies(
     options.notice(
       'Steps: check the signed-in account, open each planned post, use More/Delete/confirm or Undo repost, then read the profile back.\n',
     );
-    const started = confirmation.wait('start');
+    // X-OHNEKLICK-1: with a written order nothing waits for Start.
+    const started = options.order
+      ? Promise.resolve(true)
+      : confirmation.wait('start');
     browser = await dependencies.driver({
       profile: options.profile,
       executablePath: options.executablePath,
@@ -298,16 +319,26 @@ export async function runWithDependencies(
     });
     if (!options.session)
       await browser.showConfirmation(confirmation.launchUrl);
-    options.notice(
-      `Confirmation at ${confirmation.url}. Click Start in that window.\n`,
-    );
     const cancelWait = new Promise<false>((resolve) =>
       controller.signal.addEventListener('abort', () => resolve(false), {
         once: true,
       }),
     );
-    if (!(await Promise.race([started, cancelWait])))
-      throw new CliError('CANCELLED');
+    if (options.order) {
+      // The written order stands in for Start; the page stays for status
+      // and Stop, and nothing waits on it.
+      options.notice(
+        options.lang === 'de'
+          ? `Schriftlicher Auftrag ${options.order.sha256.slice(0, 12)} ersetzt Start. Status und Stopp unter ${confirmation.url}.\n`
+          : `Written order ${options.order.sha256.slice(0, 12)} stands in for Start. Status and Stop at ${confirmation.url}.\n`,
+      );
+    } else {
+      options.notice(
+        `Confirmation at ${confirmation.url}. Click Start in that window.\n`,
+      );
+      if (!(await Promise.race([started, cancelWait])))
+        throw new CliError('CANCELLED');
+    }
     checkStop();
     if (
       !options.verify &&
@@ -323,6 +354,8 @@ export async function runWithDependencies(
       throw new CliError('STALE_PLAN');
     await writer.begin(run);
     began = true;
+    if (options.order)
+      await writer.recordDeleteOrder(run.runId, options.order.sha256);
     checkStop();
     if (extensionsChanged(before, await profileSnapshot(options.profile)))
       throw new CliError('PLATFORM_CHECK');
@@ -669,8 +702,107 @@ export async function runWithDependencies(
       }
     } else {
       const canaries = new Set<string>();
+      // X-OHNEKLICK-1: the automatic canary check that replaces Continue.
+      const order = options.order;
+      const planned = new Set(options.plan.rows.map((row) => row.item.id));
+      const extraOpen = async () => {
+        checkStop();
+        await writer.pageOpen(run.runId, options.now().toISOString());
+        used++;
+      };
+      const readOwner = async (id: string): Promise<NeighbourRead> => {
+        if (!browser?.owner) throw new CliError('PLATFORM_CHECK');
+        await extraOpen();
+        return browser.owner(id.slice(2));
+      };
+      const neighbourReads = async (row: PlannedEntry) => {
+        const touched = new Set(
+          (await options.store.browserJournal()).attempts.map((a) => a.itemId),
+        );
+        const candidates = await options.store.read(async (tx) => {
+          const list: { item: PlannedEntry['item']; outcome: string }[] = [];
+          for await (const stored of tx.items.iterate())
+            if (
+              stored.item.platform === 'x' &&
+              stored.item.account.key === options.plan.accountKey
+            )
+              list.push({
+                item: stored.item,
+                outcome:
+                  (await tx.state.get(stored.item.id))?.outcome ?? 'unknown',
+              });
+          return list;
+        });
+        const kept: { id: string; before: NeighbourRead }[] = [];
+        for (const item of pickNeighbours(
+          row.item,
+          candidates,
+          new Set([...planned, ...touched]),
+        )) {
+          const before = await readOwner(item.id);
+          // A neighbour that is not the account's own visible post is left out.
+          if (!neighbourBeforeReason(before, options.plan.handle))
+            kept.push({ id: item.id, before });
+        }
+        return kept;
+      };
+      const automaticCheck = async (
+        row: PlannedEntry,
+        neighbours: { id: string; before: NeighbourRead }[],
+      ) => {
+        if (!browser?.repostState || row.action === 'delete-comment')
+          throw new CliError('PLATFORM_CHECK');
+        await extraOpen();
+        let canary: CanaryRead;
+        if (row.action === 'delete-post')
+          canary = {
+            action: 'delete-post',
+            state: await browser.inspect(row.item.id.slice(2)),
+          };
+        else
+          canary = {
+            action: 'undo-repost',
+            ...(await browser.repostState(row.item.id.slice(2))),
+          };
+        const after: NeighbourRead[] = [];
+        for (const neighbour of neighbours)
+          after.push(await readOwner(neighbour.id));
+        const reason = canaryVerdict({
+          handle: options.plan.handle,
+          canary,
+          neighboursBefore: neighbours.map((neighbour) => neighbour.before),
+          neighboursAfter: after,
+        });
+        await writer.recordDeleteCanaryCheck(run.runId, {
+          action: row.action,
+          at: options.now().toISOString(),
+          neighbours: neighbours.length,
+          result: reason ?? 'passed',
+        });
+        if (reason) {
+          canaryReason = reason;
+          run.bodyShapes['canary-check'] = [reason];
+          throw new CanaryCheckFailed(reason);
+        }
+        options.notice(
+          options.lang === 'de'
+            ? `Automatische Prüfung der ersten Aktion ${row.action} bestanden (${neighbours.length} Nachbarn).\n`
+            : `Automatic check of the first ${row.action} passed (${neighbours.length} neighbours).\n`,
+        );
+      };
+      let canaryNeighbours: { id: string; before: NeighbourRead }[] = [];
       for (const row of inOrder(options.plan.rows)) {
         if (!(await ready())) break;
+        if (order && !canaries.has(row.action)) {
+          // Before the canary: up to two neighbours, plus the canary itself,
+          // its re-read and the neighbours' re-reads must fit the day's cap.
+          const pace = await effectivePace();
+          if (used + 6 > pace.perDay) {
+            run.endReason = 'daily-cap';
+            break;
+          }
+          canaryNeighbours = await neighbourReads(row);
+        }
         options.session?.entry(entryView(row.item, row.action));
         const withdrawn = await writer.check(
           row,
@@ -744,7 +876,11 @@ export async function runWithDependencies(
             ? `${completed} Einträge abgeschlossen.\n`
             : `${completed} entries completed.\n`,
         );
-        if (!canaries.has(row.action)) {
+        if (!canaries.has(row.action) && order) {
+          canaries.add(row.action);
+          await automaticCheck(row, canaryNeighbours);
+          canaryNeighbours = [];
+        } else if (!canaries.has(row.action)) {
           canaries.add(row.action);
           confirmation.update({
             phase: 'canary',
@@ -888,7 +1024,9 @@ export async function runWithDependencies(
               xWindows: browser?.rateWindows?.summary() ?? [],
               pages: browser?.pages?.() ?? null,
               stop:
-                detail ??
+                (detail && canaryReason
+                  ? { ...detail, reason: canaryReason }
+                  : detail) ??
                 (longWindow
                   ? { code: 'daily-cap', reason: 'x-window-long' }
                   : null),
@@ -928,7 +1066,9 @@ export async function runWithDependencies(
       try {
         if (error) {
           const detail = errorStop(error);
-          options.notice(`Stop detail: ${detail.reason ?? detail.code}\n`);
+          options.notice(
+            `Stop detail: ${canaryReason ?? detail.reason ?? detail.code}\n`,
+          );
         } else if (longWindow) options.notice('Stop detail: x-window-long\n');
         if (browser?.rateWindows)
           options.notice(

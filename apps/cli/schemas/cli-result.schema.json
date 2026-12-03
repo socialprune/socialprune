@@ -428,6 +428,34 @@
             {
               "type": "object",
               "properties": {
+                "code": { "type": "string", "const": "X_CANARY_CHECK_FAILED" },
+                "message": {
+                  "type": "string",
+                  "const": "An X canary did not pass the automatic check after its deletion. The run stopped and nothing was retried."
+                },
+                "exitCode": { "type": "number", "const": 1 },
+                "retryable": { "type": "boolean", "const": false }
+              },
+              "required": ["code", "message", "exitCode", "retryable"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "code": { "type": "string", "const": "DELETE_ORDER_INVALID" },
+                "message": {
+                  "type": "string",
+                  "const": "The written order must name delete-x, the expected X account, a valid date, the person's statement and its source, and acceptCanary true. It can only lower perDay."
+                },
+                "exitCode": { "type": "number", "const": 2 },
+                "retryable": { "type": "boolean", "const": false }
+              },
+              "required": ["code", "message", "exitCode", "retryable"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
                 "code": { "type": "string", "const": "PAGE_LANGUAGE" },
                 "message": {
                   "type": "string",

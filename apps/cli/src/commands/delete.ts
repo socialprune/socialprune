@@ -19,6 +19,8 @@ import { productionPace } from '../browser/pace.ts';
 import { xWarningNotice } from '../browser/copy.ts';
 import { createInterface } from 'node:readline/promises';
 import { parseWindowPlacement } from '../browser/launch.ts';
+import { orderPerDay, readDeleteOrder } from '../browser/x/delete-order.ts';
+import type { DeleteOrder } from '../browser/x/delete-order.ts';
 import type { WindowPlacement } from '../browser/launch.ts';
 import {
   readXWarningFile,
@@ -43,6 +45,7 @@ export interface DeleteFlags {
   lang: 'en' | 'de';
   withoutOriginals: boolean;
   acknowledgeWarning?: string;
+  order?: string;
 }
 export async function acknowledgeWarningCard(
   store: SQLiteStore,
@@ -115,9 +118,18 @@ export async function acknowledgeWarningCard(
 }
 export async function deleteHandler(flags: DeleteFlags, context: CliContext) {
   const flagHandle = parseHandle(flags.handle);
-  if ((flags.dryRun && flags.verify) || (flags.json && flags.list))
+  if (
+    (flags.dryRun && flags.verify) ||
+    (flags.json && flags.list) ||
+    (flags.order && (flags.verify || flags.acknowledgeWarning))
+  )
     throw new CliError('INVALID_ARGUMENTS');
-  if (!flags.dryRun && (flags.json || !context.stdoutIsTerminal))
+  // X-OHNEKLICK-1: with the person's written order the run needs no console,
+  // because nothing waits for a click or a typed answer.
+  if (
+    !flags.dryRun &&
+    (flags.json || (!context.stdoutIsTerminal && !flags.order))
+  )
     throw new CliError('NOT_INTERACTIVE');
   if (
     flags.acknowledgeWarning &&
@@ -157,6 +169,17 @@ export async function deleteHandler(flags: DeleteFlags, context: CliContext) {
     );
     const accountName = resolveAccountName(plan.handle, flagHandle);
     const text = planText(plan, flags.lang);
+    // The order is checked before any profile or browser access.
+    let order: DeleteOrder | undefined;
+    if (flags.order) {
+      if (!accountName.handle) throw new CliError('ACCOUNT_NAME_MISSING');
+      order = await readDeleteOrder(flags.order, accountName.handle);
+    }
+    const orderText = order
+      ? flags.lang === 'de'
+        ? `Schriftlicher Auftrag delete-x für @${order.value.account} vom ${order.value.givenAt}, SHA-256 ${order.sha256}. Er ersetzt Start, und eine automatische Prüfung ersetzt Weiter nach jeder der zwei Stichproben. Tageshöchstzahl: ${orderPerDay(perDay, order) ?? 200}. Tempo und Pausen bleiben unverändert.`
+        : `Written order delete-x for @${order.value.account} given ${order.value.givenAt}, SHA-256 ${order.sha256}. It stands in for Start, and an automatic check replaces Continue after each of the two canaries. Daily cap: ${orderPerDay(perDay, order) ?? 200}. Pace and pauses stay unchanged.`
+      : null;
     if (flags.acknowledgeWarning) {
       if (!process.stdin.isTTY) throw new CliError('NOT_INTERACTIVE');
       const { validateProfile } = await import('../browser/profile.ts');
@@ -209,10 +232,20 @@ export async function deleteHandler(flags: DeleteFlags, context: CliContext) {
         data: {
           ...planSummary(plan, flags.lang),
           accountName: accountName.source,
+          ...(order
+            ? {
+                order: {
+                  scope: order.value.scope,
+                  sha256: order.sha256,
+                  perDay: orderPerDay(perDay, order) ?? 200,
+                },
+              }
+            : {}),
         },
         human:
           accountNameText(accountName.source, flags.lang) +
           '\n' +
+          (orderText ? orderText + '\n' : '') +
           (context.stdoutIsTerminal && !flags.list
             ? text
             : `${plan.rows.length} planned entries. Plan: ${plan.hash}. Use --list for the full list.\n${planSummary(plan, flags.lang).warning}`),
@@ -261,6 +294,7 @@ export async function deleteHandler(flags: DeleteFlags, context: CliContext) {
       await import('../browser/profile.ts');
     await validateProfile(flags.profile!);
     const executablePath = await installedBrowser(flags.browser);
+    if (orderText) context.io.stderr.write(orderText + '\n');
     const { runBrowser } = await import('../browser/runner.ts');
     const list =
       flags.list ?? join(flags.workspace, `delete-x-${plan.hash}.txt`);
@@ -290,9 +324,10 @@ export async function deleteHandler(flags: DeleteFlags, context: CliContext) {
       profile: flags.profile!,
       executablePath,
       verify: flags.verify,
-      perDay,
+      perDay: orderPerDay(perDay, order),
       list,
       include,
+      ...(order ? { order } : {}),
       ...(flags.window ? { windowPlacement: flags.window } : {}),
       lang: flags.lang,
       signal: context.signal,
@@ -373,6 +408,13 @@ export const deleteXCommand = buildCommand({
         optional: true,
         brief:
           'Acknowledge the parent card for this warned run by typing its exact phrase; opens no browser',
+      },
+      order: {
+        kind: 'parsed',
+        parse: String,
+        optional: true,
+        brief:
+          "The person's written delete-x order file; it stands in for Start and lets an automatic check replace Continue after each canary",
       },
       browser: {
         kind: 'enum',

@@ -157,6 +157,18 @@ export const CLI_ERRORS = {
     exitCode: 1,
     retryable: false,
   },
+  X_CANARY_CHECK_FAILED: {
+    message:
+      'An X canary did not pass the automatic check after its deletion. The run stopped and nothing was retried.',
+    exitCode: 1,
+    retryable: false,
+  },
+  DELETE_ORDER_INVALID: {
+    message:
+      "The written order must name delete-x, the expected X account, a valid date, the person's statement and its source, and acceptCanary true. It can only lower perDay.",
+    exitCode: 2,
+    retryable: false,
+  },
   PAGE_LANGUAGE: {
     message: 'Switch Instagram to English before this reading run.',
     exitCode: 1,

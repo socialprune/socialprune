@@ -39,7 +39,19 @@ function focalWith(buttons: string[], testid = 0) {
   vi.spyOn(xSelectors, 'focalFor').mockResolvedValue(post);
   return { roleQueries };
 }
-const page = {} as Page;
+// New markup: no tweet-testid article on the page.
+const pageWith = (tweetArticles: number) =>
+  ({
+    locator: () => ({ count: () => Promise.resolve(tweetArticles) }),
+  }) as unknown as Page;
+const page = pageWith(0);
+test('X-UMBAU-1 REV3c on the former markup repost() keeps the 25d7c56 rule without aria-pressed', async () => {
+  // Former accessible-only markup: a tweet article, a button named Repostet
+  // without aria-pressed and without testid.
+  const { roleQueries } = focalWith(['Mehr', 'Repostet:none']);
+  await expect(xSelectors.repost(pageWith(1), '1004')).resolves.toBeDefined();
+  expect(roleQueries).toEqual([['button', REPOST_CONTROL, undefined]]);
+});
 test('X-UMBAU-1 REV2b repost() finds the single measured repost control by its label', async () => {
   const { roleQueries } = focalWith(['More', '12 reposts. Repost', 'Like']);
   await expect(xSelectors.repost(page, '1001')).resolves.toBeDefined();

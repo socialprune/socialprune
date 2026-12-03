@@ -400,6 +400,11 @@ export const xSelectors = {
     // than one stops (count) before any click.
     if (await post.getByTestId('unretweet').count())
       return one(post.getByTestId('unretweet'));
+    // REV3c: the pressed requirement is new markup only; the former markup
+    // (a tweet-testid article) keeps the 25d7c56 rule, whose buttons carry
+    // no aria-pressed.
+    if (await page.locator('article[data-testid="tweet"]').count())
+      return one(post.getByRole('button', { name: REPOST_CONTROL }));
     return one(
       post.getByRole('button', { name: REPOST_CONTROL, pressed: true }),
     );

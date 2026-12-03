@@ -216,8 +216,9 @@ async function harness(
               closeWaiting = true;
               if (holdClose) await closeGate;
             },
-            async inspect(id) {
-              const result = await driver.inspect(id);
+            async inspect(id, kind) {
+              // REV3c: the item kind reaches the driver (repost pages).
+              const result = await driver.inspect(id, kind);
               if (extensionAfterInspect) {
                 extensionAfterInspect = false;
                 await mkdir(

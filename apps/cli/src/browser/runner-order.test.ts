@@ -48,7 +48,9 @@ async function harness(fault: Fault = 'none') {
     waits: string[] = [],
     calls: string[] = [],
     // REV1: the injected clock at every page read (status pages only).
-    pageTimes: number[] = [];
+    pageTimes: number[] = [],
+    // REV3c: the item kind each status read was asked for.
+    inspectKinds: string[] = [];
   let now = Date.parse(FIXTURE.now);
   const deleted = new Set<string>();
   const session: RunSession = {
@@ -119,8 +121,9 @@ async function harness(fault: Fault = 'none') {
           Promise.resolve({
             showConfirmation: () => Promise.resolve(),
             account: () => Promise.resolve(FIXTURE.account.handle),
-            inspect: (id: string) => {
+            inspect: (id: string, kind?: string) => {
               calls.push(`inspect:${id}`);
+              inspectKinds.push(`${id}:${kind ?? 'none'}`);
               pageTimes.push(now);
               if (fault === 'login-on-check' && deleted.has(id))
                 throw new CliError(
@@ -193,6 +196,7 @@ async function harness(fault: Fault = 'none') {
     waits,
     calls,
     pageTimes,
+    inspectKinds,
     run,
     async close() {
       await store.close();
@@ -315,6 +319,23 @@ test('X-OHNEKLICK-1 a sign-in page during the check keeps the existing platform 
     });
     expect(h.calls.filter((c) => c.startsWith('delete:'))).toHaveLength(1);
     expect(h.notices).toContain('Stop detail: marker-login\n');
+  } finally {
+    await h.close();
+  }
+});
+test('X-UMBAU-1 REV3c the runner asks the driver for a repost read before an undo and a post read otherwise', async () => {
+  const h = await harness();
+  try {
+    expect(await h.run(true)).toMatchObject({
+      completed: 4,
+      endReason: 'done',
+    });
+    expect(h.inspectKinds).toContain('1004:repost');
+    expect(h.inspectKinds).toContain('1001:post');
+    expect(h.inspectKinds.filter((k) => k.endsWith(':none'))).toEqual([
+      // The delete-post canary's re-read in the automatic check.
+      '1001:none',
+    ]);
   } finally {
     await h.close();
   }

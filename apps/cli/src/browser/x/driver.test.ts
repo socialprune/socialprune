@@ -332,6 +332,108 @@ test('X-UMBAU-1 REV3b a status page waits the status render bound, the answer wa
     for (const spy of spies) spy.mockRestore();
   }
 });
+async function minimizedDriver(states: string[], stateError?: CliError) {
+  const reads: string[] = [];
+  const notices: string[] = [];
+  const sleeps: number[] = [];
+  const state = stateError
+    ? vi.spyOn(xSelectors, 'state').mockRejectedValue(stateError)
+    : vi.spyOn(xSelectors, 'state').mockResolvedValue('present');
+  const page = {
+    isClosed: () => false,
+    url: () => 'http://127.0.0.1/i/web/status/1001',
+    goto: () => Promise.resolve(),
+    locator: () => ({ count: () => Promise.resolve(1) }),
+  } as unknown as Page;
+  const context = Object.assign(new EventEmitter(), {
+    pages: () => [page],
+    newPage: () => Promise.resolve(page),
+    route: () => Promise.resolve(),
+    routeWebSocket: () => Promise.resolve(),
+  }) as unknown as BrowserContext;
+  const driver = await pageDriver({
+    context,
+    origin: 'http://127.0.0.1',
+    allowedOrigins: ['http://127.0.0.1'],
+    responseTimeoutMs: 1000,
+    record: () => Promise.resolve(),
+    windowState: () => {
+      const next = states.length > 1 ? states.shift()! : states[0]!;
+      reads.push(next);
+      return Promise.resolve(next);
+    },
+    minimizedPollMs: 15_000,
+    minimizedLimitMs: 30 * 60_000,
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+    onNotice: (text) => notices.push(text),
+    lang: 'de',
+  });
+  return { driver, reads, notices, sleeps, state };
+}
+test('X-MINIMIZED-1 a minimized window before a status read waits in 15 s steps and goes on', async () => {
+  const m = await minimizedDriver(['minimized', 'minimized', 'normal']);
+  try {
+    expect(await m.driver.inspect('1001')).toBe('present');
+    expect(m.sleeps).toEqual([15_000, 15_000]);
+    expect(m.notices).toEqual([
+      'Das X-Fenster ist minimiert. Der Lauf wartet, bis es wieder offen ist.\n',
+    ]);
+    expect(m.state).toHaveBeenCalledOnce();
+  } finally {
+    m.state.mockRestore();
+  }
+});
+test('X-MINIMIZED-1 a window minimized for 30 minutes stops with window-minimized and reads no post', async () => {
+  const m = await minimizedDriver(['minimized']);
+  try {
+    await expect(m.driver.inspect('1001')).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'window-minimized',
+    });
+    expect(m.sleeps).toHaveLength(120);
+    expect(m.state).not.toHaveBeenCalled();
+  } finally {
+    m.state.mockRestore();
+  }
+});
+test('X-MINIMIZED-1 a render timeout while minimized reports window-minimized', async () => {
+  const timeout = new CliError(
+    'PLATFORM_CHECK',
+    undefined,
+    undefined,
+    'render-timeout',
+  );
+  // Normal at the start of the read, minimized when the wait runs out.
+  const m = await minimizedDriver(['normal', 'minimized'], timeout);
+  try {
+    await expect(m.driver.inspect('1001')).rejects.toMatchObject({
+      reason: 'window-minimized',
+    });
+  } finally {
+    m.state.mockRestore();
+  }
+});
+test('X-MINIMIZED-1 a normal window changes nothing: no wait, the former recovery still reports focal-count', async () => {
+  const timeout = new CliError(
+    'PLATFORM_CHECK',
+    undefined,
+    undefined,
+    'render-timeout',
+  );
+  const m = await minimizedDriver(['normal'], timeout);
+  try {
+    await expect(m.driver.inspect('1001')).rejects.toMatchObject({
+      reason: 'focal-count',
+    });
+    expect(m.sleeps).toEqual([]);
+    expect(m.notices).toEqual([]);
+  } finally {
+    m.state.mockRestore();
+  }
+});
 test('D2 an original-only repost timestamp fails closed with focal-count before any click', async () => {
   const state = vi
     .spyOn(xSelectors, 'state')

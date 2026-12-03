@@ -285,6 +285,8 @@ export async function runWithDependencies(
       windowPlacement: options.windowPlacement,
       desktop: Boolean(options.session),
       now: () => options.now(),
+      onNotice: (text) => options.notice(text),
+      lang: options.lang,
       onRateLimit() {
         rateLimited = true;
         rejectRateLimit(

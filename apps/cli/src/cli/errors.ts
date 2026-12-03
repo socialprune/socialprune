@@ -703,6 +703,8 @@ export const PLATFORM_CHECK_REASONS = [
   'account-changed',
   'unspecified',
   'http-429',
+  // X-MINIMIZED-1: the run's X window stayed minimized.
+  'window-minimized',
 ] as const;
 export type PlatformCheckReason = (typeof PLATFORM_CHECK_REASONS)[number];
 export function platformCheckReason(

@@ -89,6 +89,18 @@ export async function pageDriver(options: {
   responseTimeoutMs: number;
   /** REV3b: the status page render bound; defaults to responseTimeoutMs. */
   statusRenderMs?: number;
+  /**
+   * X-MINIMIZED-1: the run window's state, read only (CDP
+   * Browser.getWindowForTarget); tests inject it. Nothing here restores,
+   * focuses or moves the window.
+   */
+  windowState?: (page: Page) => Promise<string>;
+  /** X-MINIMIZED-1: wait step and limit while the window is minimized. */
+  minimizedPollMs?: number;
+  minimizedLimitMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  onNotice?: (text: string) => void;
+  lang?: 'en' | 'de';
   signal?: AbortSignal;
   record(request: BrowserRequest): Promise<void>;
   desktop?: boolean;
@@ -264,12 +276,59 @@ export async function pageDriver(options: {
     guard(checkStop);
     return platform;
   };
+  // X-MINIMIZED-1: X renders thread items lazily in a minimized window, so
+  // a status read or the final click waits while the run window is
+  // minimized: 15 s steps, no pace or page count, Stop and HTTP 429 honoured,
+  // at most 30 min, then the closed stop window-minimized. Read only.
+  const readWindowState =
+    options.windowState ??
+    (async (target: Page) => {
+      try {
+        const client = await context.newCDPSession(target);
+        try {
+          const answer = (await client.send('Browser.getWindowForTarget')) as {
+            bounds?: { windowState?: string };
+          };
+          return answer.bounds?.windowState ?? 'unknown';
+        } finally {
+          await client.detach().catch(() => undefined);
+        }
+      } catch {
+        return 'unknown';
+      }
+    });
+  const pause =
+    options.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const minimizedError = () =>
+    new CliError('PLATFORM_CHECK', undefined, undefined, 'window-minimized');
+  const waitWhileMinimized = async (target: Page) => {
+    const step = options.minimizedPollMs ?? 15_000,
+      limit = options.minimizedLimitMs ?? 30 * 60_000;
+    let waited = 0,
+      noticed = false;
+    while ((await readWindowState(target)) === 'minimized') {
+      if (!noticed) {
+        noticed = true;
+        options.onNotice?.(
+          options.lang === 'de'
+            ? 'Das X-Fenster ist minimiert. Der Lauf wartet, bis es wieder offen ist.\n'
+            : 'The X window is minimized. The run waits until it is open again.\n',
+        );
+      }
+      if (waited >= limit) throw minimizedError();
+      await Promise.race([pause(step), rateStop]);
+      waited += step;
+      guard();
+    }
+  };
   // One guarded status page read: the same navigation, URL check, render
   // wait and sign-in, lock, limit and unknown-page stops for every caller.
   const openStatus = async (id: string, kind: 'post' | 'repost' = 'post') => {
     // Step boundary: no tab outside this run may remain in its window.
     await pages.assertTabs();
     const current = await page();
+    await waitWhileMinimized(current);
     try {
       await current.goto(statusUrl(id, options.origin), {
         waitUntil: 'domcontentloaded',
@@ -300,6 +359,14 @@ export async function pageDriver(options: {
       ]);
       return { current, state };
     } catch (error) {
+      // X-MINIMIZED-1: a render timeout in a minimized window says so.
+      if (
+        error instanceof CliError &&
+        error.code === 'PLATFORM_CHECK' &&
+        error.reason === 'render-timeout' &&
+        (await readWindowState(current)) === 'minimized'
+      )
+        throw minimizedError();
       if (
         error instanceof CliError &&
         error.code === 'PLATFORM_CHECK' &&
@@ -421,6 +488,8 @@ export async function pageDriver(options: {
           undefined,
           'marker-rate-limit',
         );
+      // X-MINIMIZED-1: never press the final control in a minimized window.
+      await waitWhileMinimized(current);
       expectedMutation = operation;
       expectedTarget = target;
       let receipt:
@@ -529,6 +598,9 @@ export async function productionDriver(options: {
   now?: () => Date;
   onRateLimit?: () => void;
   onWindow?: (url: string, headers: Record<string, string>) => void;
+  /** X-MINIMIZED-1: the minimized-window notice. */
+  onNotice?: (text: string) => void;
+  lang?: 'en' | 'de';
 }): Promise<BrowserDriver> {
   const context = await launchRunBrowser(
     options.profile,
@@ -552,6 +624,8 @@ export async function productionDriver(options: {
     now: options.now,
     onRateLimit: options.onRateLimit,
     onWindow: options.onWindow,
+    onNotice: options.onNotice,
+    lang: options.lang,
   });
   return {
     ...driver,

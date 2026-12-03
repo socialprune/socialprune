@@ -110,6 +110,8 @@ async function harness(
   fake.setKeepOriginalOnUndo(false);
   fake.setNewMarkup(false);
   let order: DeleteOrder | undefined;
+  let minimizedReads = 0,
+    windowReads = 0;
   fake.requests.length = 0;
   fake.rateHeaders.clear();
   fake.setHandle(FIXTURE.account.handle);
@@ -207,6 +209,21 @@ async function harness(
             now: options.now,
             onRateLimit: options.onRateLimit,
             onWindow: options.onWindow,
+            onNotice: options.onNotice,
+            lang: options.lang,
+            // X-MINIMIZED-1: a stubbed window-state read at the driver
+            // boundary; only cases that set minimizedReads use it.
+            ...(minimizedReads > 0
+              ? {
+                  windowState: () => {
+                    windowReads++;
+                    return Promise.resolve(
+                      minimizedReads-- > 0 ? 'minimized' : 'normal',
+                    );
+                  },
+                  minimizedPollMs: 50,
+                }
+              : {}),
           });
           return {
             ...driver,
@@ -318,6 +335,11 @@ async function harness(
       holdClose = true;
     },
     /** X-OHNEKLICK-1: the person's written order for the next launch. */
+    /** X-MINIMIZED-1: the next window-state reads that report minimized. */
+    minimizeFor(reads: number) {
+      minimizedReads = reads;
+    },
+    windowReads: () => windowReads,
     setOrder(value: DeleteOrder | undefined) {
       order = value;
     },
@@ -977,6 +999,21 @@ test('X-UMBAU-1 REV3 German new markup: a live reply under a deleted parent is p
   fake.variants.set('1001', 'tombstone');
   try {
     expect(await h.launch()).toMatchObject({ completed: 1, endReason: 'done' });
+  } finally {
+    await h.close();
+  }
+});
+test('X-MINIMIZED-1 a minimized X window makes the run wait and it goes on when the window is open again', async () => {
+  const h = await harness(['1001', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  h.minimizeFor(3);
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 1, endReason: 'done' });
+    expect(h.notices).toContain(
+      'The X window is minimized. The run waits until it is open again.\n',
+    );
+    expect(h.windowReads()).toBeGreaterThan(3);
   } finally {
     await h.close();
   }

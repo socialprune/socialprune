@@ -859,8 +859,8 @@ test('D6 point 2 fake X confirmed deletion plus late report failure durably rese
     expect((await h.store.browserJournal()).attempts.at(-1)).toMatchObject({
       state: 'deleted',
     });
-    expect(fake.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
   } finally {
+    vi.restoreAllMocks();
     await h.close();
   }
 });

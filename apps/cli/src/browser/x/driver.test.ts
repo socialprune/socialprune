@@ -34,6 +34,10 @@ test.each([
       vi.spyOn(xSelectors, 'more').mockResolvedValue(control),
       vi.spyOn(xSelectors, 'deleteMenu').mockResolvedValue(control),
       vi.spyOn(xSelectors, 'confirm').mockResolvedValue(final),
+      // X-UMBAU-1: the driver now waits through the selector's locator.
+      vi.spyOn(xSelectors, 'confirmationLocator').mockReturnValue({
+        waitFor: () => Promise.resolve(),
+      } as unknown as Locator),
       vi.spyOn(xSelectors, 'confirmation').mockImplementation(() => {
         if (mode === 'page-check')
           throw new CliError(

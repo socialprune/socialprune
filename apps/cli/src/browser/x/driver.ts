@@ -2,6 +2,7 @@ import type { BrowserContext, Page } from 'playwright-core';
 import { CliError } from '../../cli/errors.ts';
 import type { BrowserRequest } from '../../workspace/browser-journal.ts';
 import { xSelectors } from './selectors.ts';
+import { authorFromHref } from './markup.ts';
 import { restrictOrigins } from '../network.ts';
 import { unexpectedAction } from './fill/read.ts';
 import { launchRunBrowser, waitForBrowserClose } from '../launch.ts';
@@ -264,9 +265,12 @@ export async function pageDriver(options: {
         error instanceof CliError &&
         error.code === 'PLATFORM_CHECK' &&
         error.reason === 'render-timeout' &&
-        (await current
+        // Former markup: a timed status link; new markup: any article with
+        // a status link (X-UMBAU-1).
+        ((await current
           .locator('article[data-testid="tweet"] a[href*="/status/"] time')
-          .count())
+          .count()) ||
+          (await current.locator('article a[href*="/status/"]').count()))
       )
         throw new CliError(
           'PLATFORM_CHECK',
@@ -312,31 +316,16 @@ export async function pageDriver(options: {
     async owner(id) {
       const { current, state } = await openStatus(id);
       if (state === 'gone') return { state };
-      const link = (await xSelectors.focal(current, id))
-        .locator(`a[href$="/status/${id}"]`)
-        .filter({ has: current.locator('time') });
-      const href =
-        (await link.count()) === 1 ? await link.getAttribute('href') : null;
-      const author =
-        /^\/([A-Za-z0-9_]{1,50})\/status\/\d{1,40}$/.exec(href ?? '')?.[1] ??
-        null;
+      const author = authorFromHref(
+        await xSelectors.focalLink(current, id),
+        id,
+      );
       return { state, author };
     },
     async repostState(id) {
       const { current, state } = await openStatus(id);
       if (state === 'gone') return { state, repost: 'unknown' as const };
-      const post = await xSelectors.focal(current, id);
-      const on = await post.getByTestId('unretweet').count(),
-        off = await post.getByTestId('retweet').count();
-      return {
-        state,
-        repost:
-          on === 1 && off === 0
-            ? ('on' as const)
-            : off === 1 && on === 0
-              ? ('off' as const)
-              : ('unknown' as const),
-      };
+      return { state, repost: await xSelectors.repostState(current, id) };
     },
     async delete(id, action) {
       guard();
@@ -429,7 +418,7 @@ export async function pageDriver(options: {
           return { state: 'ambiguous', code: 'PLATFORM_RESPONSE', receipt };
         try {
           await Promise.race([
-            current.getByTestId('toast').waitFor({
+            xSelectors.confirmationLocator(current, action).waitFor({
               state: 'visible',
               timeout: options.responseTimeoutMs,
             }),

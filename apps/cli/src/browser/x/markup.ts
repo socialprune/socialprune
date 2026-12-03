@@ -37,6 +37,14 @@ export function focalDecision(facts: {
 /** The exact texts of a status page whose post is gone (unchanged list). */
 export const GONE_TEXT =
   /^(This Post was deleted by the Post author\.?|This Post doesn’t exist\.?|This Post doesn't exist\.?|Dieser Post wurde vom Autor gelöscht\.?|Dieser Post existiert nicht\.?)$/;
+/**
+ * REV3 (X-READ-2, 2026-12-03): the page-not-found text X shows for a post
+ * that no longer exists, measured in German; the English form is X's
+ * counterpart. Accepted for the new-markup gone rule only, after Playwright's
+ * whitespace normalisation, with "..." or "…" and either apostrophe.
+ */
+export const NOT_FOUND_TEXT =
+  /^Hmm(?:\.\.\.|…) ?(?:Diese Seite gibt es nicht\. Probiere es mit einer anderen Suche\.|[Tt]his page doesn['’]t exist\. Try searching for something else\.)$/;
 /** REV2: the settle wait between the two reads of a new-markup gone page. */
 export const GONE_SETTLE_MS = 1500;
 /** The page URL still points at /<name>/status/<id> or /i/web/status/<id>. */
@@ -63,15 +71,42 @@ export function goneDecision(facts: {
   tweetArticles: number;
   articles: number;
   goneTexts: number;
+  /** REV3: exact page-not-found texts; counted by the new rule only. */
+  notFoundTexts?: number;
   urlBound: boolean;
 }): 'gone-former' | 'gone-new' | 'not-gone' {
   if (facts.errorDetail > 0 || facts.tweetArticles > 0)
     return facts.errorDetail === 1 && facts.goneTexts === 1
       ? 'gone-former'
       : 'not-gone';
-  return facts.articles === 0 && facts.goneTexts === 1 && facts.urlBound
+  return facts.articles === 0 &&
+    facts.goneTexts + (facts.notFoundTexts ?? 0) === 1 &&
+    facts.urlBound
     ? 'gone-new'
     : 'not-gone';
+}
+/**
+ * REV3 (X-READ-2 fact 5): on a repost's own status page no article links the
+ * repost ID; the reposted post sits in an inner article. The original ID is
+ * the single distinct ID among that article's links that end exactly
+ * /<name>/status/<id>, and it must differ from the repost ID. Anything else
+ * is null, which stops the run.
+ */
+export function repostOriginal(
+  hrefs: readonly (string | null)[],
+  repostId: string,
+): string | null {
+  const ids = new Set(
+    hrefs.flatMap((href) => {
+      const match = /^\/[A-Za-z0-9_]{1,50}\/status\/(\d{1,40})$/.exec(
+        href ?? '',
+      );
+      return match ? [match[1]!] : [];
+    }),
+  );
+  if (ids.size !== 1) return null;
+  const [id] = [...ids];
+  return id !== repostId ? id! : null;
 }
 
 /**

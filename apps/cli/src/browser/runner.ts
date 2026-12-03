@@ -678,7 +678,10 @@ export async function runWithDependencies(
             (a) => a.runId === run.runId,
           ),
         );
-        const state = await browser.inspect(attempt.itemId.slice(2));
+        const state = await browser.inspect(
+          attempt.itemId.slice(2),
+          attempt.action === 'undo-repost' ? 'repost' : 'post',
+        );
         const at = options.now().toISOString();
         if (['sending', 'ambiguous'].includes(attempt.state)) {
           await writer.record({
@@ -870,7 +873,10 @@ export async function runWithDependencies(
             (a) => a.runId === run.runId,
           ),
         );
-        const state = await browser.inspect(row.item.id.slice(2));
+        const state = await browser.inspect(
+          row.item.id.slice(2),
+          row.action === 'undo-repost' ? 'repost' : 'post',
+        );
         if (extensionsChanged(before, await profileSnapshot(options.profile)))
           throw new CliError('PLATFORM_CHECK');
         used++;

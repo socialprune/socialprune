@@ -7,8 +7,10 @@ import {
   GONE_TEXT,
   goneDecision,
   mutationTarget,
+  NOT_FOUND_TEXT,
   REPOST_CONTROL,
   repostFrom,
+  repostOriginal,
   statusUrlBound,
 } from './markup.ts';
 
@@ -71,6 +73,53 @@ test('X-UMBAU-1 REV2 new gone needs no post at all, one exact text and the URL b
   expect(GONE_TEXT.test("This Post doesn't exist.")).toBe(true);
   expect(GONE_TEXT.test('Dieser Post existiert nicht.')).toBe(true);
   expect(GONE_TEXT.test('Something went wrong. Try reloading.')).toBe(false);
+});
+test('X-UMBAU-1 REV3 the measured page-not-found text is a new-markup gone text only', () => {
+  for (const text of [
+    'Hmm... Diese Seite gibt es nicht. Probiere es mit einer anderen Suche.',
+    'Hmm…Diese Seite gibt es nicht. Probiere es mit einer anderen Suche.',
+    'Hmm...this page doesn’t exist. Try searching for something else.',
+    "Hmm...this page doesn't exist. Try searching for something else.",
+    'Hmm... This page doesn’t exist. Try searching for something else.',
+  ])
+    expect(NOT_FOUND_TEXT.test(text), text).toBe(true);
+  for (const text of [
+    'Seite nicht gefunden',
+    'Hmm... Diese Seite gibt es nicht.',
+    'Hmm... Diese Seite gibt es nicht. Probiere es mit einer anderen Suche. Mehr',
+    'Something went wrong. Try reloading.',
+  ])
+    expect(NOT_FOUND_TEXT.test(text), text).toBe(false);
+  const page = { ...gone, goneTexts: 0, notFoundTexts: 1 };
+  expect(goneDecision(page)).toBe('gone-new');
+  // Not when an article is there (a live reply), the URL moved, or texts add up to two.
+  expect(goneDecision({ ...page, articles: 1 })).toBe('not-gone');
+  expect(goneDecision({ ...page, urlBound: false })).toBe('not-gone');
+  expect(goneDecision({ ...page, goneTexts: 1 })).toBe('not-gone');
+  // Former markers keep the former rule; the not-found text does not count.
+  expect(goneDecision({ ...page, errorDetail: 1 })).toBe('not-gone');
+});
+test('X-UMBAU-1 REV3 the original of a repost is the single distinct linked status ID', () => {
+  expect(
+    repostOriginal(
+      [
+        '/generated_other',
+        '/generated_other/status/7001',
+        '/generated_other/status/7001/analytics',
+        '/generated_other/status/7001',
+        '/hashtag/generated',
+      ],
+      '1004',
+    ),
+  ).toBe('7001');
+  for (const hrefs of [
+    [],
+    ['/generated_other/status/7001', '/generated_third/status/7002'],
+    ['/generated_person/status/1004'],
+    ['/generated_other/status/7001/photo/1'],
+    ['https://x.com/generated_other/status/7001'],
+  ])
+    expect(repostOriginal(hrefs, '1004')).toBeNull();
 });
 test('X-UMBAU-1 REV2 the URL binding reads the path of the status page itself', () => {
   expect(

@@ -9,9 +9,11 @@ import {
   GONE_SETTLE_MS,
   GONE_TEXT,
   goneDecision,
+  NOT_FOUND_TEXT,
   PROFILE_LABEL,
   REPOST_CONTROL,
   repostFrom,
+  repostOriginal,
   statusUrlBound,
 } from './markup.ts';
 
@@ -180,21 +182,24 @@ export const xSelectors = {
     page: Page,
     id: string,
     timeoutMs = 20_000,
+    kind: 'post' | 'repost' = 'post',
   ): Promise<'present' | 'gone'> {
     const notFound = page.getByText(GONE_TEXT);
-    await this.rendered(
-      page,
-      this.focalLocator(page, id)
-        .or(this.newFocalLocator(page, id))
-        .or(page.getByTestId('error-detail'))
-        .or(notFound),
-      timeoutMs,
-    );
+    // REV3: X's page-not-found text, for the new-markup rule only.
+    const pageNotFound = page.getByText(NOT_FOUND_TEXT);
+    let ready = this.focalLocator(page, id)
+      .or(this.newFocalLocator(page, id))
+      .or(page.getByTestId('error-detail'))
+      .or(notFound)
+      .or(pageNotFound);
+    if (kind === 'repost') ready = ready.or(this.repostFocalLocator(page));
+    await this.rendered(page, ready, timeoutMs);
     const read = async () => ({
       errorDetail: await page.getByTestId('error-detail').count(),
       tweetArticles: await page.locator('article[data-testid="tweet"]').count(),
       articles: await page.locator('article, [role="article"]').count(),
       goneTexts: await notFound.count(),
+      notFoundTexts: await pageNotFound.count(),
       urlBound: statusUrlBound(page.url(), id),
     });
     const first = await read();
@@ -205,8 +210,68 @@ export const xSelectors = {
       await this.check(page);
       if (goneDecision(await read()) === 'gone-new') return 'gone';
     } else if (decision === 'gone-former') return 'gone';
-    await this.focal(page, id);
+    await this.focalFor(page, id, kind);
     return 'present';
+  },
+  /**
+   * REV3 (X-READ-2 fact 5): on a repost's own page, the innermost articles
+   * holding a button whose label names the repost control.
+   */
+  repostFocalLocator(page: Page): Locator {
+    return page
+      .locator('article:not(:has(article))')
+      .filter({ has: page.getByRole('button', { name: REPOST_CONTROL }) });
+  },
+  /**
+   * The focal post for an item kind. A repost on new markup whose own ID no
+   * article links (the measured shape): the single innermost article with
+   * exactly one repost-control button; the URL must still be the repost's.
+   * Every other page: focal() as before.
+   */
+  async focalFor(
+    page: Page,
+    id: string,
+    kind: 'post' | 'repost',
+  ): Promise<Locator> {
+    if (
+      kind === 'post' ||
+      (await page.locator('article[data-testid="tweet"]').count()) ||
+      (await this.newFocalLocator(page, id).count())
+    )
+      return this.focal(page, id);
+    if (!statusUrlBound(page.url(), id))
+      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
+    const post = await one(this.repostFocalLocator(page), 'focal-count');
+    await one(
+      post.getByRole('button', { name: REPOST_CONTROL }),
+      'focal-count',
+    );
+    return post;
+  },
+  /**
+   * REV3: the ID an undo must name in source_tweet_id. Former markup and a
+   * new-markup page whose article links the repost ID: the planned ID, as
+   * before. The measured repost page: the single distinct original ID among
+   * the focal article's /<name>/status/<n> links; none or several stop.
+   */
+  async repostTarget(page: Page, id: string): Promise<string> {
+    if (
+      (await page.locator('article[data-testid="tweet"]').count()) ||
+      (await this.newFocalLocator(page, id).count())
+    )
+      return id;
+    const post = await this.focalFor(page, id, 'repost');
+    const links = post.locator('a[href*="/status/"]');
+    const count = await links.count();
+    if (count > 40)
+      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
+    const hrefs: (string | null)[] = [];
+    for (let index = 0; index < count; index++)
+      hrefs.push(await links.nth(index).getAttribute('href'));
+    const original = repostOriginal(hrefs, id);
+    if (!original)
+      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
+    return original;
   },
   /**
    * The former focal locator, unchanged since b33266e: a tweet-testid
@@ -277,7 +342,7 @@ export const xSelectors = {
   },
   /** X-UMBAU-1: the focal post's repost state, old testids or new labels. */
   async repostState(page: Page, id: string) {
-    const post = await this.focal(page, id);
+    const post = await this.focalFor(page, id, 'repost');
     // REV2b: buttons only, the same kind of control repost() presses.
     const labelled = post.locator(
       'button[aria-label], [role="button"][aria-label]',
@@ -328,13 +393,16 @@ export const xSelectors = {
   },
   async repost(page: Page, id: string) {
     await this.check(page);
-    const post = await this.focal(page, id);
-    // Former: the unretweet testid. Otherwise REV2b: the single button in
-    // the focal post whose aria-label names the repost control, the same
-    // control repostState() reads; none or more than one stops (count).
+    const post = await this.focalFor(page, id, 'repost');
+    // Former: the unretweet testid. Otherwise REV2b/REV3: the single button
+    // in the focal post whose aria-label names the repost control and which
+    // is pressed (reposted), the control repostState() reads; none or more
+    // than one stops (count) before any click.
     if (await post.getByTestId('unretweet').count())
       return one(post.getByTestId('unretweet'));
-    return one(post.getByRole('button', { name: REPOST_CONTROL }));
+    return one(
+      post.getByRole('button', { name: REPOST_CONTROL, pressed: true }),
+    );
   },
   async undoRepost(page: Page) {
     await this.check(page);

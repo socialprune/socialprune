@@ -18,9 +18,16 @@ function focalWith(buttons: string[], testid = 0) {
       count: () => Promise.resolve(testid),
       isVisible: () => Promise.resolve(true),
     }),
-    getByRole: (role: string, options: { name: RegExp }) => {
-      roleQueries.push([role, options.name]);
-      const matched = buttons.filter((name) => options.name.test(name));
+    getByRole: (role: string, options: { name: RegExp; pressed?: boolean }) => {
+      roleQueries.push([role, options.name, options.pressed]);
+      // A button is "name:pressed"; ":false" means aria-pressed false.
+      const matched = buttons.filter((button) => {
+        const [name, pressed] = button.split(':');
+        return (
+          options.name.test(name!) &&
+          (options.pressed === undefined || pressed !== 'false')
+        );
+      });
       return {
         count: () => Promise.resolve(matched.length),
         isVisible: () => Promise.resolve(matched.length > 0),
@@ -28,14 +35,22 @@ function focalWith(buttons: string[], testid = 0) {
     },
   } as unknown as Locator;
   vi.spyOn(xSelectors, 'check').mockResolvedValue(undefined);
-  vi.spyOn(xSelectors, 'focal').mockResolvedValue(post);
+  // REV3: repost() resolves the focal post for a repost item.
+  vi.spyOn(xSelectors, 'focalFor').mockResolvedValue(post);
   return { roleQueries };
 }
 const page = {} as Page;
 test('X-UMBAU-1 REV2b repost() finds the single measured repost control by its label', async () => {
   const { roleQueries } = focalWith(['More', '12 reposts. Repost', 'Like']);
   await expect(xSelectors.repost(page, '1001')).resolves.toBeDefined();
-  expect(roleQueries).toEqual([['button', REPOST_CONTROL]]);
+  expect(roleQueries).toEqual([['button', REPOST_CONTROL, true]]);
+});
+test('X-UMBAU-1 REV3 repost() refuses a repost control that is not pressed', async () => {
+  focalWith(['More', '12 Reposts. Reposten:false']);
+  await expect(xSelectors.repost(page, '1004')).rejects.toMatchObject({
+    code: 'PLATFORM_CHECK',
+    reason: 'count',
+  });
 });
 test.each([
   ['no repost control', ['More', 'Like']],

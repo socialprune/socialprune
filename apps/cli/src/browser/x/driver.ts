@@ -42,7 +42,7 @@ export function bodyShape(value: unknown, prefix = ''): string[] {
 export interface BrowserDriver {
   showConfirmation(url: string): Promise<void>;
   account(): Promise<string>;
-  inspect(id: string): Promise<'present' | 'gone'>;
+  inspect(id: string, kind?: 'post' | 'repost'): Promise<'present' | 'gone'>;
   /** X-OHNEKLICK-1: the focal post's author from its own status link. */
   owner?(
     id: string,
@@ -254,7 +254,7 @@ export async function pageDriver(options: {
   };
   // One guarded status page read: the same navigation, URL check, render
   // wait and sign-in, lock, limit and unknown-page stops for every caller.
-  const openStatus = async (id: string) => {
+  const openStatus = async (id: string, kind: 'post' | 'repost' = 'post') => {
     // Step boundary: no tab outside this run may remain in its window.
     await pages.assertTabs();
     const current = await page();
@@ -274,11 +274,11 @@ export async function pageDriver(options: {
       throw new CliError('PLATFORM_CHECK');
     try {
       const state = await Promise.race([
-        xSelectors.state(
-          current,
-          id,
-          Math.min(20_000, options.responseTimeoutMs),
-        ),
+        // REV3: X's not-found text appeared 22 to 47 s after navigation, so
+        // a status page waits the whole response bound (30 s by default)
+        // for its post, a gone text or a sign-in/limit marker, whichever
+        // comes first; markers still stop at once.
+        xSelectors.state(current, id, options.responseTimeoutMs, kind),
         rateStop,
       ]);
       return { current, state };
@@ -332,8 +332,8 @@ export async function pageDriver(options: {
         rateStop,
       ]);
     },
-    async inspect(id) {
-      return (await openStatus(id)).state;
+    async inspect(id, kind) {
+      return (await openStatus(id, kind)).state;
     },
     async owner(id) {
       const { current, state } = await openStatus(id);
@@ -345,7 +345,7 @@ export async function pageDriver(options: {
       return { state, author };
     },
     async repostState(id) {
-      const { current, state } = await openStatus(id);
+      const { current, state } = await openStatus(id, 'repost');
       if (state === 'gone') return { state, repost: 'unknown' as const };
       return { state, repost: await xSelectors.repostState(current, id) };
     },
@@ -357,9 +357,16 @@ export async function pageDriver(options: {
           current,
           id,
           Math.min(20_000, options.responseTimeoutMs),
+          action === 'undo-repost' ? 'repost' : 'post',
         )) !== 'present'
       )
         throw new CliError('PLATFORM_CHECK');
+      // REV3: an undo names the original post in source_tweet_id; on the
+      // measured repost page that is the focal article's single original ID.
+      const target =
+        action === 'undo-repost'
+          ? await xSelectors.repostTarget(current, id)
+          : id;
       if (action === 'delete-post') {
         await (await xSelectors.more(current, id)).click();
         guard();
@@ -398,7 +405,7 @@ export async function pageDriver(options: {
           'marker-rate-limit',
         );
       expectedMutation = operation;
-      expectedTarget = id;
+      expectedTarget = target;
       let receipt:
         | { method: string; path: string; status: number; shape: string[] }
         | undefined;

@@ -71,12 +71,24 @@ export interface BrowserDriver {
   /** Stops the page discipline when the run ends; the window stays open. */
   endPages?(): void;
 }
+/**
+ * REV3b: production bounds. A status page waits up to 60 s for its post, a
+ * gone text or a sign-in/limit marker (X showed its not-found text 22 to 47 s
+ * after navigation on 2026-12-03) and ends at once on any of them; the answer
+ * after the final click keeps the 30 s response bound.
+ */
+export const X_PRODUCTION_TIMEOUTS = {
+  responseTimeoutMs: 30_000,
+  statusRenderMs: 60_000,
+} as const;
 export async function pageDriver(options: {
   context: BrowserContext;
   origin: string;
   allowedOrigins: readonly string[];
   confirmationOrigin?: string;
   responseTimeoutMs: number;
+  /** REV3b: the status page render bound; defaults to responseTimeoutMs. */
+  statusRenderMs?: number;
   signal?: AbortSignal;
   record(request: BrowserRequest): Promise<void>;
   desktop?: boolean;
@@ -278,7 +290,12 @@ export async function pageDriver(options: {
         // a status page waits the whole response bound (30 s by default)
         // for its post, a gone text or a sign-in/limit marker, whichever
         // comes first; markers still stop at once.
-        xSelectors.state(current, id, options.responseTimeoutMs, kind),
+        xSelectors.state(
+          current,
+          id,
+          options.statusRenderMs ?? options.responseTimeoutMs,
+          kind,
+        ),
         rateStop,
       ]);
       return { current, state };
@@ -525,7 +542,7 @@ export async function productionDriver(options: {
     origin: X_ORIGIN,
     allowedOrigins: X_ALLOWED_HOSTS.map((host) => `https://${host}`),
     confirmationOrigin: options.confirmationOrigin,
-    responseTimeoutMs: 30_000,
+    ...X_PRODUCTION_TIMEOUTS,
     signal: options.signal,
     record: (request) => options.record(request),
     desktop: options.desktop,

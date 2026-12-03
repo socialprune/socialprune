@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { expect, test, vi } from 'vitest';
 import type { BrowserContext, Page, Locator, Response } from 'playwright-core';
-import { pageDriver } from './driver.ts';
+import { pageDriver, X_PRODUCTION_TIMEOUTS } from './driver.ts';
 // The generated contexts have no CDP; the window and tab inventory is proven
 // in the browser suites. Here the run's pages come from context.newPage.
 vi.mock('./pages.ts', () => ({
@@ -272,6 +272,66 @@ test.each([
     }
   },
 );
+test('X-UMBAU-1 REV3b a status page waits the status render bound, the answer wait keeps the response bound', async () => {
+  expect(X_PRODUCTION_TIMEOUTS).toEqual({
+    responseTimeoutMs: 30_000,
+    statusRenderMs: 60_000,
+  });
+  const state = vi.spyOn(xSelectors, 'state').mockResolvedValue('present');
+  const control = { click: () => Promise.resolve() } as unknown as Locator;
+  const spies = [
+    state,
+    vi.spyOn(xSelectors, 'more').mockResolvedValue(control),
+    vi.spyOn(xSelectors, 'deleteMenu').mockResolvedValue(control),
+    vi.spyOn(xSelectors, 'confirm').mockResolvedValue(control),
+    vi.spyOn(xSelectors, 'confirmationLocator').mockReturnValue({
+      waitFor: () => Promise.resolve(),
+    } as unknown as Locator),
+    vi.spyOn(xSelectors, 'confirmation').mockResolvedValue(true),
+  ];
+  const answerWaits: number[] = [];
+  const page = {
+    isClosed: () => false,
+    url: () => 'http://127.0.0.1/i/web/status/1001',
+    goto: () => Promise.resolve(),
+    waitForResponse: (_match: unknown, options: { timeout: number }) => {
+      answerWaits.push(options.timeout);
+      return Promise.resolve(null);
+    },
+  } as unknown as Page;
+  const context = Object.assign(new EventEmitter(), {
+    pages: () => [page],
+    newPage: () => Promise.resolve(page),
+    route: () => Promise.resolve(),
+    routeWebSocket: () => Promise.resolve(),
+  }) as unknown as BrowserContext;
+  try {
+    const driver = await pageDriver({
+      context,
+      origin: 'http://127.0.0.1',
+      allowedOrigins: ['http://127.0.0.1'],
+      ...X_PRODUCTION_TIMEOUTS,
+      record: () => Promise.resolve(),
+    });
+    await driver.inspect('1001');
+    expect(state.mock.calls[0]?.[2]).toBe(60_000);
+    await driver.delete('1001', 'delete-post');
+    expect(answerWaits).toEqual([30_000]);
+    // Fakes without the option keep their short bound.
+    state.mockClear();
+    const fake = await pageDriver({
+      context,
+      origin: 'http://127.0.0.1',
+      allowedOrigins: ['http://127.0.0.1'],
+      responseTimeoutMs: 1000,
+      record: () => Promise.resolve(),
+    });
+    await fake.inspect('1001');
+    expect(state.mock.calls[0]?.[2]).toBe(1000);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+});
 test('D2 an original-only repost timestamp fails closed with focal-count before any click', async () => {
   const state = vi
     .spyOn(xSelectors, 'state')

@@ -10,6 +10,7 @@ import {
   GONE_TEXT,
   goneDecision,
   PROFILE_LABEL,
+  REPOST_CONTROL,
   repostFrom,
   statusUrlBound,
 } from './markup.ts';
@@ -277,7 +278,10 @@ export const xSelectors = {
   /** X-UMBAU-1: the focal post's repost state, old testids or new labels. */
   async repostState(page: Page, id: string) {
     const post = await this.focal(page, id);
-    const labelled = post.locator('[aria-label]');
+    // REV2b: buttons only, the same kind of control repost() presses.
+    const labelled = post.locator(
+      'button[aria-label], [role="button"][aria-label]',
+    );
     const controls: { label: string; pressed: string | null }[] = [];
     const count = Math.min(await labelled.count(), 40);
     for (let index = 0; index < count; index++) {
@@ -324,11 +328,13 @@ export const xSelectors = {
   },
   async repost(page: Page, id: string) {
     await this.check(page);
-    return button(
-      await this.focal(page, id),
-      'unretweet',
-      /^(Repost|Reposted|Repostet)$/,
-    );
+    const post = await this.focal(page, id);
+    // Former: the unretweet testid. Otherwise REV2b: the single button in
+    // the focal post whose aria-label names the repost control, the same
+    // control repostState() reads; none or more than one stops (count).
+    if (await post.getByTestId('unretweet').count())
+      return one(post.getByTestId('unretweet'));
+    return one(post.getByRole('button', { name: REPOST_CONTROL }));
   },
   async undoRepost(page: Page) {
     await this.check(page);

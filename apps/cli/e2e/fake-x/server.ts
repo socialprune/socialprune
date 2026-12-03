@@ -198,8 +198,8 @@ export async function fakeX(port = TEST_PORTS.x) {
     const repostOff = german ? 'Reposten' : 'Repost';
     const buttons = newMarkup
       ? repost
-        ? `<button aria-label="${undone.has(id) ? repostOff : name.repost}" aria-pressed="${undone.has(id) ? 'false' : 'true'}" id="repost"><span>12</span></button>`
-        : `<button aria-label="${name.more}" id="more"><svg></svg></button><button aria-label="${repostOff}" aria-pressed="false"><span>3</span></button>`
+        ? `<button aria-label="12 ${german ? 'Reposts' : 'reposts'}. ${undone.has(id) ? repostOff : name.repost}" aria-pressed="${undone.has(id) ? 'false' : 'true'}" id="repost"><span>12</span></button>`
+        : `<button aria-label="${name.more}" id="more"><svg></svg></button><button aria-label="3 ${german ? 'Reposts' : 'reposts'}. ${repostOff}" aria-pressed="false"><span>3</span></button>`
       : repost
         ? undone.has(id)
           ? `<button ${attr('retweet')} id="repost">Repost</button>`

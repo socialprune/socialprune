@@ -96,9 +96,9 @@ export function authorFromHref(href: string | null, id: string): string | null {
 
 /**
  * The focal post's repost state. Former: the unretweet or retweet testid.
- * New (labels unmeasured, X-READ-2): among the focal post's aria-labels,
- * exactly one exact Reposted/Repostet (on) or Repost/Reposten (off) and not
- * both. Anything else is unknown, which the canary check stops on.
+ * New: exactly one control in the focal post whose aria-label names the
+ * repost control (REPOST_CONTROL); aria-pressed "true" is on, "false" is
+ * off; anything else is unknown, which the canary check stops on.
  */
 export function repostFrom(facts: {
   unretweet: number;
@@ -112,20 +112,22 @@ export function repostFrom(facts: {
       : facts.retweet === 1 && facts.unretweet === 0
         ? 'off'
         : 'unknown';
-  const on = facts.controls.filter(({ label }) =>
-      /^(Reposted|Repostet)$/.test(label),
-    ),
-    off = facts.controls.filter(({ label }) =>
-      /^(Repost|Reposten)$/.test(label),
-    );
-  // aria-pressed="true" means reposted: it confirms an on label and makes an
-  // off label disagree; aria-pressed="false" contradicts an on label.
-  if (on.length === 1 && off.length === 0)
-    return on[0]!.pressed === 'false' ? 'unknown' : 'on';
-  if (off.length === 1 && on.length === 0)
-    return off[0]!.pressed === 'true' ? 'unknown' : 'off';
-  return 'unknown';
+  // REV2b (measured 2026-12-03): the repost control's label is not exactly
+  // "Repost" (a count plus the word), and it carries aria-pressed. The label
+  // only identifies the single repost control; aria-pressed gives the state.
+  const repost = facts.controls.filter(({ label }) =>
+    REPOST_CONTROL.test(label),
+  );
+  if (repost.length !== 1) return 'unknown';
+  return repost[0]!.pressed === 'true'
+    ? 'on'
+    : repost[0]!.pressed === 'false'
+      ? 'off'
+      : 'unknown';
 }
+/** REV2b: a label that names the repost control (word match, any count). */
+export const REPOST_CONTROL =
+  /(?:^|[^A-Za-z])(?:Repost|Reposten|Reposted|Repostet)(?:$|[^A-Za-z])/;
 
 /**
  * REV2: whether a DeleteTweet or DeleteRetweet request targets exactly the

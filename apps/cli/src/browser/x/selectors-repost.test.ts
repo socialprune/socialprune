@@ -1,0 +1,57 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import type { Locator, Page } from 'playwright-core';
+import { xSelectors } from './selectors.ts';
+import { REPOST_CONTROL } from './markup.ts';
+
+/**
+ * X-UMBAU-1 REV2b: repost() presses the same single control repostState()
+ * reads: the former unretweet testid, else exactly one button whose name
+ * matches REPOST_CONTROL inside the focal post. A generated focal model.
+ */
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+function focalWith(buttons: string[], testid = 0) {
+  const roleQueries: unknown[] = [];
+  const post = {
+    getByTestId: () => ({
+      count: () => Promise.resolve(testid),
+      isVisible: () => Promise.resolve(true),
+    }),
+    getByRole: (role: string, options: { name: RegExp }) => {
+      roleQueries.push([role, options.name]);
+      const matched = buttons.filter((name) => options.name.test(name));
+      return {
+        count: () => Promise.resolve(matched.length),
+        isVisible: () => Promise.resolve(matched.length > 0),
+      };
+    },
+  } as unknown as Locator;
+  vi.spyOn(xSelectors, 'check').mockResolvedValue(undefined);
+  vi.spyOn(xSelectors, 'focal').mockResolvedValue(post);
+  return { roleQueries };
+}
+const page = {} as Page;
+test('X-UMBAU-1 REV2b repost() finds the single measured repost control by its label', async () => {
+  const { roleQueries } = focalWith(['More', '12 reposts. Repost', 'Like']);
+  await expect(xSelectors.repost(page, '1001')).resolves.toBeDefined();
+  expect(roleQueries).toEqual([['button', REPOST_CONTROL]]);
+});
+test.each([
+  ['no repost control', ['More', 'Like']],
+  ['two repost controls', ['12 reposts. Repost', 'Reposted']],
+])(
+  'X-UMBAU-1 REV2b repost() with %s stops before any click',
+  async (_name, buttons) => {
+    focalWith(buttons);
+    await expect(xSelectors.repost(page, '1001')).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'count',
+    });
+  },
+);
+test('X-UMBAU-1 REV2b the former unretweet testid still decides', async () => {
+  const { roleQueries } = focalWith(['12 reposts. Repost', 'Reposted'], 1);
+  await expect(xSelectors.repost(page, '1001')).resolves.toBeDefined();
+  expect(roleQueries).toEqual([]);
+});

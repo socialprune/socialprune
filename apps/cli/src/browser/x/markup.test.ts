@@ -7,6 +7,7 @@ import {
   GONE_TEXT,
   goneDecision,
   mutationTarget,
+  REPOST_CONTROL,
   repostFrom,
   statusUrlBound,
 } from './markup.ts';
@@ -156,24 +157,30 @@ test('X-UMBAU-1 repost state: former testids kept, new exact labels, else unknow
   expect(
     repostFrom({ unretweet: 1, retweet: 0, controls: [c('Repost')] }),
   ).toBe('on');
-  expect(repost(c('More'), c('Reposted'))).toBe('on');
-  expect(repost(c('More'), c('Repost'))).toBe('off');
-  expect(repost(c('Repostet'))).toBe('on');
   for (const controls of [
     [],
-    [c('Repost'), c('Reposted')],
-    [c('Repost'), c('Repost')],
-    [c('12 reposts. Repost')],
-    [c('repost')],
+    // Two repost controls, or one without aria-pressed.
+    [c('Repost', 'false'), c('Reposted', 'true')],
+    [c('Repost')],
+    [c('repost', 'false')],
+    [c('Reposts', 'false')],
   ])
     expect(repost(...controls)).toBe('unknown');
 });
-test('X-UMBAU-1 REV2 aria-pressed true never reads off', () => {
-  expect(repost(c('Repost', 'true'))).toBe('unknown');
-  expect(repost(c('Repost', 'false'))).toBe('off');
-  expect(repost(c('Reposted', 'true'))).toBe('on');
-  expect(repost(c('Reposted', 'false'))).toBe('unknown');
-  expect(repost(c('More'), c('Reposten', 'true'))).toBe('unknown');
+test('X-UMBAU-1 REV2b the single repost control reads its state from aria-pressed, the label only identifies it', () => {
+  // Measured 2026-12-03: a count plus the word, aria-pressed present.
+  expect(repost(c('More'), c('12 reposts. Repost', 'false'))).toBe('off');
+  expect(repost(c('More'), c('12 reposts. Reposted', 'true'))).toBe('on');
+  expect(repost(c('3 Reposts. Reposten', 'false'))).toBe('off');
+  expect(repost(c('Repostet', 'true'))).toBe('on');
+  // aria-pressed decides, whatever the word says.
+  expect(repost(c('Repost', 'true'))).toBe('on');
+  expect(repost(c('Reposted', 'false'))).toBe('off');
+  expect(repost(c('Repost', 'mixed'))).toBe('unknown');
+  expect(repost(c('Like', 'true'), c('Repost', 'false'))).toBe('off');
+  expect(REPOST_CONTROL.test('12 reposts. Repost')).toBe(true);
+  expect(REPOST_CONTROL.test('Reposts')).toBe(false);
+  expect(REPOST_CONTROL.test('Undo repost')).toBe(false);
 });
 test('X-UMBAU-1 confirmation: former toast kept, new status text exactly once', () => {
   expect(

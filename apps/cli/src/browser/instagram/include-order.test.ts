@@ -9,6 +9,7 @@ import { planContext } from './plan.ts';
 import { checkOrderInclude, includeFingerprint } from './order.ts';
 import * as orders from './order.ts';
 import { InstagramContextWriter } from '@socialprune/core/workspace/instagram-context-writer';
+import { writeInstagramContextContract } from '@socialprune/core/workspace/store-contract';
 import { executeCli } from '../../cli/adapter.ts';
 import { createNodeContext } from '../../cli/node-context.ts';
 import * as profiles from '../profile.ts';
@@ -19,7 +20,7 @@ import * as runner from './run.ts';
  * a written context-instagram order may name exactly one --include file by
  * the SHA-256 of its bytes and its nonblank line count. Generated data only.
  */
-async function fixture() {
+async function fixture(settleOwner = true) {
   const generated = await instagramFixture(6);
   const directory = await mkdtemp(join(tmpdir(), 'sp-ig-include-order-'));
   const store = await SQLiteStore.open(join(directory, 'socialprune.sqlite'), {
@@ -29,24 +30,26 @@ async function fixture() {
   // One earlier result, settled unconfirmed/owner, that --include restores.
   const before = await planContext(store, accountKey);
   const writer = new InstagramContextWriter(store);
-  await writer.startRun({
-    runId: 'generated-owner',
-    accountKey,
-    planHash: before.hash,
-    startedAt: '2026-12-01T00:00:00Z',
-  });
-  await writer.sending({
-    runId: 'generated-owner',
-    attemptId: 'generated-owner-attempt',
-    itemId: generated.items[0]!.id,
-    at: '2026-12-01T00:00:00Z',
-  });
-  await writer.settle({
-    attemptId: 'generated-owner-attempt',
-    state: 'unconfirmed',
-    code: 'owner',
-    at: '2026-12-01T00:00:00Z',
-  });
+  if (settleOwner) {
+    await writer.startRun({
+      runId: 'generated-owner',
+      accountKey,
+      planHash: before.hash,
+      startedAt: '2026-12-01T00:00:00Z',
+    });
+    await writer.sending({
+      runId: 'generated-owner',
+      attemptId: 'generated-owner-attempt',
+      itemId: generated.items[0]!.id,
+      at: '2026-12-01T00:00:00Z',
+    });
+    await writer.settle({
+      attemptId: 'generated-owner-attempt',
+      state: 'unconfirmed',
+      code: 'owner',
+      at: '2026-12-01T00:00:00Z',
+    });
+  }
   return {
     generated,
     directory,
@@ -389,6 +392,97 @@ test('IG-INCLUDE-ORDER-1 FIX1 an order that loses its include field between the 
     await h.close();
   }
 });
+test.each([
+  ['a matching include file restores the incomplete set', true],
+  ['a mismatched include file refuses', false],
+])(
+  'IG-INCLUDE-ORDER-1 REV1 an ordered --refresh-replies dry run naming the include file: %s',
+  async (_name, matching) => {
+    // No owner settlement here: the reply set is on the first item, as in
+    // plan.test.ts REPLY-SET-2.
+    const h = await fixture(false);
+    try {
+      // REPLY-SET-2: an incomplete reply set returns only through --include.
+      const record = await writeInstagramContextContract(
+        h.store,
+        h.generated.items[0],
+      );
+      await h.store.write((tx) =>
+        tx.instagramContext.fillReplies({
+          ...record,
+          replies: {
+            entries: [
+              {
+                account: 'generated_reply',
+                text: 'Generated shown reply',
+                createdAt: null,
+                likes: { count: null, source: null },
+                source: 'shown',
+              },
+            ],
+            moreCount: 2,
+            capped: false,
+            set: { state: 'incomplete', declaredTotal: 3, hiddenCount: 2 },
+          },
+        }),
+      );
+      const text = `${record.itemId}\n`;
+      const include = join(h.directory, 'include.txt');
+      await writeFile(include, text);
+      const expected = await planContext(
+        h.store,
+        h.accountKey,
+        new Set([record.itemId]),
+        new Set(),
+        false,
+        true,
+      );
+      expect(expected.rows.map((row) => row.item.id)).toEqual([record.itemId]);
+      const orderPath = join(h.directory, 'order-replies.json');
+      await writeFile(
+        orderPath,
+        JSON.stringify({
+          scope: 'context-instagram',
+          account: h.handle,
+          givenAt: '2026-12-04T01:50:00+01:00',
+          words: 'Generated reading order',
+          acceptCanary: true,
+          refreshReplies: true,
+          include: {
+            sha256: matching ? sha(text) : sha(text + 'x'),
+            lines: 1,
+          },
+        }),
+      );
+      const result = await invoke([
+        '--workspace',
+        h.directory,
+        '--account',
+        h.accountKey,
+        '--refresh-replies',
+        '--include',
+        include,
+        '--order',
+        orderPath,
+        '--plan',
+        expected.hash,
+        '--dry-run',
+        '--json',
+      ]);
+      if (matching) {
+        expect(result.code, result.stdout + result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          data: { planned: 1, planHash: expected.hash },
+        });
+      } else {
+        expect(result.code).toBe(2);
+        expect(code(result)).toBe('CONTEXT_ORDER_INVALID');
+      }
+    } finally {
+      await h.close();
+    }
+  },
+);
 test('IG-INCLUDE-ORDER-1 a matching order runs with the restored row passed to the runner', async () => {
   const h = await fixture();
   vi.spyOn(profiles, 'validateProfile').mockResolvedValue(undefined);

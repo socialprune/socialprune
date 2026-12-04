@@ -21,6 +21,7 @@ import { planContext } from '../src/browser/instagram/plan.ts';
 import { instagramArchiveMissing } from '../src/browser/instagram/delete-plan.ts';
 import { runContextWithDependencies } from '../src/browser/instagram/run.ts';
 import type { ContextOrder } from '../src/browser/instagram/order.ts';
+import { includeFingerprint } from '../src/browser/instagram/order.ts';
 import { fakeInstagram } from './fake-instagram/server.ts';
 import {
   instagramFixture,
@@ -1270,6 +1271,7 @@ async function harness(
   let exclude: ReadonlySet<string> = new Set();
   // IG-INCLUDE-ORDER-1: earlier results the order's include file restores.
   let includeIds: ReadonlySet<string> = new Set();
+  let includeField: { sha256: string; lines: number } | undefined;
   const shown = new Promise<void>((resolve) => {
     started = resolve;
   });
@@ -1295,6 +1297,8 @@ async function harness(
             maxSteps,
             ...paceFields,
             ...(typeof order === 'object' ? order : {}),
+            // IG-INCLUDE-ORDER-1 REV1: the order names the include file.
+            ...(includeField ? { include: includeField } : {}),
           },
           sha256: 'a'.repeat(64),
         }
@@ -1499,9 +1503,15 @@ async function harness(
         await planContext(store, plan.accountKey, new Set(), exclude),
       );
     },
-    /** IG-INCLUDE-ORDER-1: restore earlier results, as --include does. */
-    async setInclude(value: ReadonlySet<string>) {
+    /**
+     * IG-INCLUDE-ORDER-1: restore earlier results, as --include does; with
+     * the file's bytes, ordered runs name that file (REV1).
+     */
+    async setInclude(value: ReadonlySet<string>, fileBytes?: string) {
       includeIds = new Set(value);
+      includeField = fileBytes
+        ? includeFingerprint(Buffer.from(fileBytes))
+        : undefined;
       Object.assign(
         plan,
         await planContext(store, plan.accountKey, includeIds, exclude),
@@ -4864,7 +4874,10 @@ test('IG-INCLUDE-ORDER-1 an ordered run naming the include file restores a comme
   await fullRunReady(h);
   try {
     await settleOwner(h);
-    await h.setInclude(new Set([h.fixture.items[0]!.id]));
+    // The written include file and the order's field over its bytes.
+    const bytes = `${h.fixture.items[0]!.id}\n`;
+    await writeFile(join(h.directory, 'include.txt'), bytes);
+    await h.setInclude(new Set([h.fixture.items[0]!.id]), bytes);
     expect(h.plan.rows.map((row) => row.item.id)).toContain(
       h.fixture.items[0]!.id,
     );
@@ -4930,7 +4943,8 @@ test('IG-INCLUDE-ORDER-1 an order whose include file does not match is refused b
         stdoutIsTerminal: true,
       },
     );
-    expect(code).toBe(1);
+    // CONTEXT_ORDER_INVALID exits with 2 (cli/errors.ts).
+    expect(code).toBe(2);
     expect(JSON.parse(stdout.join(''))).toMatchObject({
       error: { code: 'CONTEXT_ORDER_INVALID' },
     });

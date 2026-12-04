@@ -4868,6 +4868,22 @@ async function settleOwner(h: Awaited<ReturnType<typeof harness>>) {
     code: 'owner',
     at: '2026-10-14T11:00:00.000Z',
   });
+  // End the generated run as a finished earlier run would, so the next run
+  // does not find an open ownerless run and refuse WORKSPACE_BUSY.
+  await writer.endRun({
+    runId: 'generated-owner-run',
+    endedAt: '2026-10-14T11:00:00.000Z',
+    endReason: 'done',
+    bodyShapes: {},
+    profileReport: {
+      accountBefore: h.plan.handle,
+      accountAfter: h.plan.handle,
+      extensionsBefore: 0,
+      extensionsAfter: 0,
+      changedFiles: [],
+      unexpectedRequests: [],
+    },
+  });
 }
 test('IG-INCLUDE-ORDER-1 an ordered run naming the include file restores a comment settled unconfirmed/owner and confirms it as account-differs', async () => {
   const h = await harness('renamed', 2);

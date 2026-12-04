@@ -1253,6 +1253,41 @@ test('X-API-1 German new markup: a deletion on the API host naming another post 
     await h.close();
   }
 });
+test('X-API-1 REV1 German new markup: a repost undo sent as unrepostMutation is aborted before it reaches the fake', async () => {
+  const h = await harness(['1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1004', 'api-unrepost');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'X_MUTATION_TARGET',
+    });
+    expect(
+      fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      ),
+    ).toHaveLength(0);
+    expect(fake.gone.size).toBe(0);
+    expect(fake.undone.size).toBe(0);
+    expect(h.notices).toContain('Stop detail: X_MUTATION_TARGET\n');
+    const runId = (await h.store.browserJournal()).runs.at(-1)!.runId;
+    const report = (await h.structureReport(runId)) as unknown as {
+      mutations: unknown[];
+    };
+    expect(report.mutations).toEqual([
+      {
+        outcome: 'aborted-unexpected',
+        operation: 'unrepost',
+        keyPaths: ['sourceTweetId', 'dark_request'],
+      },
+    ]);
+    expect(JSON.stringify(report.mutations)).not.toMatch(/1004/);
+  } finally {
+    await h.close();
+  }
+});
 
 test('D7 A focal-count stop does not set a warning gate and a same-day corrected plan can start', async () => {
   const h = await harness(['1004']);

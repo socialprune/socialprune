@@ -43,7 +43,9 @@ export type Variant =
   // POST /graphql/<id>/deleteTweetMutation with an unmeasured body key; or
   // that request names another post.
   | 'api-host'
-  | 'api-wrong-target';
+  | 'api-wrong-target'
+  // REV1: the repost undo sent to the API host as unrepostMutation.
+  | 'api-unrepost';
 export async function fakeX(port = TEST_PORTS.x) {
   // X-API-1: the same server under a second host name, as api.x.com.
   const apiOrigin = `http://localhost:${port}`;
@@ -276,7 +278,16 @@ export async function fakeX(port = TEST_PORTS.x) {
     const original = `7${id}`;
     const repostPage = newMarkup && repost;
     // X-API-1: the deletion goes to the second host in the new forms.
-    const apiForm = variant === 'api-host' || variant === 'api-wrong-target';
+    const apiForm =
+      variant === 'api-host' ||
+      variant === 'api-wrong-target' ||
+      variant === 'api-unrepost';
+    const apiName =
+      variant === 'api-unrepost'
+        ? 'unrepostMutation'
+        : repost
+          ? 'deleteRetweetMutation'
+          : 'deleteTweetMutation';
     const focal = repostPage
       ? `<main><article><a href="/${handle}">${german ? 'Du hast repostet' : 'You reposted'}</a><article><a href="/generated_other">Generated other</a><a href="/generated_other/status/${original}">Dec 1</a><a href="/generated_other/status/${original}/analytics">Views</a><a href="/hashtag/generated">#generated</a><div>Generated original post</div><button aria-label="${name.more}"><svg></svg></button><div aria-label="${german ? 'Reposten' : 'Repost'}"></div>${buttons}</article></article></main>`
       : newMarkup
@@ -303,7 +314,7 @@ export async function fakeX(port = TEST_PORTS.x) {
       : '<div data-testid="toast" hidden id="toast"></div>';
     response.end(`<!doctype html><html><body>${account}${other}${focal}${menu}<div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div>${toast}<script>
     const menu=document.getElementById('menu'), dialog=document.getElementById('dialog'), toast=document.getElementById('toast');
-    async function send(){ const r=await fetch('${apiForm ? `${apiOrigin}/graphql/generated/${repost ? 'deleteRetweetMutation' : 'deleteTweetMutation'}` : `/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}`}',{method:'POST',headers:{'Content-Type':'${apiForm ? 'text/plain' : 'application/json'}'},body:JSON.stringify({variables:{${apiForm ? (repost ? 'sourceTweetId' : 'tweetId') : repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' || variant === 'api-wrong-target' ? '9999' : repostPage && variant !== 'repost-id-source' ? original : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
+    async function send(){ const r=await fetch('${apiForm ? `${apiOrigin}/graphql/generated/${apiName}` : `/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}`}',{method:'POST',headers:{'Content-Type':'${apiForm ? 'text/plain' : 'application/json'}'},body:JSON.stringify({variables:{${apiForm ? (repost ? 'sourceTweetId' : 'tweetId') : repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' || variant === 'api-wrong-target' ? '9999' : repostPage && variant !== 'repost-id-source' ? original : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
     document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>menu.hidden=false;
     document.getElementById('delete').onclick=${repost ? 'send' : '()=>{menu.hidden=true;dialog.hidden=false;}'};
     document.getElementById('confirm').onclick=send;

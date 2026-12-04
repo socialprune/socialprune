@@ -62,7 +62,7 @@ export class XResponseWindows {
     // api.x.com); REST /1.1/ calls on either host are api-other.
     const operation =
       path.match(
-        /^(?:\/i\/api)?\/graphql\/[^/]+\/([A-Za-z0-9_]{1,64})\/?$/,
+        /^(?:\/i\/api)?\/graphql\/[^/]+\/([A-Za-z0-9_]{1,64})(?:\/.*)?$/,
       )?.[1] ??
       (/^(?:\/i\/api)?\/1\.1\//.test(path)
         ? 'api-other'

@@ -263,6 +263,7 @@ export async function pageDriver(options: {
       };
       if (
         call?.kind === 'graphql' &&
+        request.method() === 'POST' &&
         expectedMutation !== null &&
         call.operation === expectedMutation
       ) {

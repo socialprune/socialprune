@@ -35,8 +35,10 @@ export function xApiCall(
     return null;
   }
   if (!origins.includes(parsed.origin)) return null;
+  // REV1: segments after the operation are read by the operation segment,
+  // never ignored.
   const graphql =
-    /^(?:\/i\/api)?\/graphql\/[A-Za-z0-9_-]{1,64}\/([A-Za-z0-9_]{1,80})\/?$/.exec(
+    /^(?:\/i\/api)?\/graphql\/[A-Za-z0-9_-]{1,64}\/([A-Za-z0-9_]{1,80})(?:\/.*)?$/.exec(
       parsed.pathname,
     );
   if (graphql)
@@ -73,22 +75,27 @@ const DENIED_REST = new Set([
   'account/update_profile.json',
 ]);
 
-/** A normalized operation that deletes a post or undoes a repost. */
+/**
+ * A normalized operation that deletes a post or undoes a repost. REV1: a
+ * verb (delete, remove, destroy, undo) together with a noun (tweet, post,
+ * status, repost, retweet), or unretweet or unrepost. The former bare
+ * "un" + "retweet" rule is gone; it also matched harmless names.
+ */
 export function deletionOperation(operation: string): boolean {
   return (
-    operation === 'deletetweet' ||
-    operation === 'deleteretweet' ||
-    operation === 'unretweet' ||
-    (operation.includes('delete') && operation.includes('tweet')) ||
-    (operation.includes('un') && operation.includes('retweet'))
+    (/delete|remove|destroy|undo/.test(operation) &&
+      /tweet|post|status/.test(operation)) ||
+    operation.includes('unretweet') ||
+    operation.includes('unrepost')
   );
 }
 
 /**
- * A non-GET request on an X API origin that deletes a post or undoes a
- * repost: a GraphQL operation by its normalized name, a REST
+ * A request on an X API origin that deletes a post or undoes a repost: any
+ * HTTP DELETE (REV1), a GraphQL operation by its normalized name, a GraphQL
+ * path whose operation cannot be read (REV1, fail closed), a REST
  * statuses/destroy or statuses/unretweet call, or any other path on those
- * origins whose last part reads as one (fail closed).
+ * origins whose last part reads as one. GET never.
  */
 export function deletionLike(
   method: string,
@@ -103,8 +110,10 @@ export function deletionLike(
     return false;
   }
   if (!origins.includes(parsed.origin)) return false;
+  if (method === 'DELETE') return true;
   const call = xApiCall(url, origins);
   if (call?.kind === 'graphql') return deletionOperation(call.operation);
+  if (!call && /^(?:\/i\/api)?\/graphql\//.test(parsed.pathname)) return true;
   const path = parsed.pathname.toLowerCase();
   if (/\/statuses\/(?:destroy|unretweet)(?:\/|\.json|$)/.test(path))
     return true;

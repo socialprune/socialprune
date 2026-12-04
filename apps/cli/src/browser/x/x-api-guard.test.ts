@@ -42,24 +42,29 @@ async function run(options: {
   url?: string;
   postData?: string;
   answer?: boolean;
+  method?: string;
 }) {
   let handler!: (route: Route) => Promise<void>;
   const routed = { abort: vi.fn(), fallback: vi.fn() };
-  const request = (url: string, postData: string | null) => ({
-    method: () => 'POST',
+  const request = (url: string, postData: string | null, method: string) => ({
+    method: () => method,
     url: () => url,
     postData: () => postData,
   });
-  const send = (url: string, postData: string | null) =>
+  const send = (url: string, postData: string | null, method = 'POST') =>
     handler({
-      request: () => request(url, postData),
+      request: () => request(url, postData, method),
       abort: routed.abort.mockResolvedValue(undefined),
       fallback: routed.fallback.mockResolvedValue(undefined),
     });
   const sent = { url: options.url ?? deletion };
   const final = {
     click: async () => {
-      await send(sent.url, options.postData ?? body({ tweet_id: planned }));
+      await send(
+        sent.url,
+        options.postData ?? body({ tweet_id: planned }),
+        options.method,
+      );
     },
   } as unknown as Locator;
   const control = { click: () => Promise.resolve() } as unknown as Locator;
@@ -171,6 +176,36 @@ test.each([
     await expect(r.driver.delete(planned, 'delete-post')).rejects.toMatchObject(
       { code: 'X_MUTATION_TARGET' },
     );
+  },
+);
+test('X-API-1 REV1 an HTTP DELETE to the expected name during the attempt is aborted, never let through', async () => {
+  const r = await run({ method: 'DELETE' });
+  expect(await r.driver.delete(planned, 'delete-post')).toMatchObject({
+    code: 'X_MUTATION_TARGET',
+  });
+  expect(r.routed.abort).toHaveBeenCalledOnce();
+  expect(r.routed.fallback).not.toHaveBeenCalled();
+});
+test.each([
+  ['unrepostMutation', 'unrepost'],
+  ['undoRepostMutation', 'undorepost'],
+  ['removeRetweetMutation', 'removeretweet'],
+])(
+  'X-API-1 REV1 an undo sent as %s is aborted and recorded by its normalized name',
+  async (name, operation) => {
+    const r = await run({});
+    await r.send(
+      `https://api.x.com/graphql/generated/${name}`,
+      body({ sourceTweetId: planned }),
+    );
+    expect(r.routed.abort).toHaveBeenCalledWith('blockedbyclient');
+    expect(r.driver.mutations?.()).toEqual([
+      {
+        outcome: 'aborted-unexpected',
+        operation,
+        keyPaths: ['sourceTweetId'],
+      },
+    ]);
   },
 );
 test('X-API-1 an undo request during a post deletion is not the expected one and is aborted', async () => {

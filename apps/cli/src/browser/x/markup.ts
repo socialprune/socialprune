@@ -1,5 +1,6 @@
 import type { PlatformCheckReason } from '../../cli/errors.ts';
 import { CliError } from '../../cli/errors.ts';
+import { mutationBinding, normalizeOperation } from './api.ts';
 
 /**
  * X-UMBAU-1 (card C-1929 A, 2026-12-03): X's web markup without the former
@@ -280,35 +281,18 @@ export const REPOST_CONTROL =
   /(?:^|[^A-Za-z])(?:Repost|Reposten|Reposted|Repostet)(?:$|[^A-Za-z])/;
 
 /**
- * REV2: whether a DeleteTweet or DeleteRetweet request targets exactly the
- * planned status. X's web client sends {"variables":{"tweet_id":"<id>",...}}
- * for DeleteTweet and {"variables":{"source_tweet_id":"<id>",...}} for
- * DeleteRetweet (key names to be confirmed at a real deletion, X-READ-2).
- * A missing, unparsable or different value is not the planned target.
+ * REV2: whether a deletion request targets exactly the planned status.
+ * X-API-1: the key of deleteTweetMutation is unmeasured, so the binding is
+ * mutationBinding (api.ts): the planned ID as an exact string in variables,
+ * no other status-like ID, and a present REV2 key (tweet_id for DeleteTweet,
+ * source_tweet_id for DeleteRetweet) must be the operation's own.
  */
 export function mutationTarget(
-  operation: 'DeleteTweet' | 'DeleteRetweet',
+  operation: string,
   body: string | null,
   id: string,
 ): boolean {
-  if (!body || body.length > 65536) return false;
-  let value: unknown;
-  try {
-    value = JSON.parse(body);
-  } catch {
-    return false;
-  }
-  const variables =
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as { variables?: unknown }).variables
-      : undefined;
-  if (!variables || typeof variables !== 'object' || Array.isArray(variables))
-    return false;
-  const key = operation === 'DeleteTweet' ? 'tweet_id' : 'source_tweet_id';
-  const target = (variables as Record<string, unknown>)[key];
-  return (
-    typeof target === 'string' && /^\d{1,40}$/.test(target) && target === id
-  );
+  return mutationBinding(normalizeOperation(operation), body, id).ok;
 }
 
 /** The exact confirmation texts (unchanged). */

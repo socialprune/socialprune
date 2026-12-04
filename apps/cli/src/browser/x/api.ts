@@ -1,0 +1,191 @@
+/**
+ * X-API-1 (run 53255956, 2026-12-04): X serves its GraphQL and REST calls on
+ * api.x.com as /graphql/<id>/<op> and /1.1/..., and names the deletion
+ * deleteTweetMutation; earlier runs saw x.com, /i/api/graphql/<id>/<Op> and
+ * /i/api/1.1/... One reading of a request for the answer waiter, the request
+ * guard, the deny-list, the rate windows and the fill guard.
+ */
+export const X_API_ORIGIN = 'https://api.x.com';
+const X_WEB_ORIGIN = 'https://x.com';
+
+/** The origins whose requests count as X API calls. */
+export function xApiOrigins(origin: string, apiOrigin?: string): string[] {
+  if (origin === X_WEB_ORIGIN) return [X_WEB_ORIGIN, X_API_ORIGIN];
+  return apiOrigin && apiOrigin !== origin ? [origin, apiOrigin] : [origin];
+}
+
+/** DeleteTweet and deleteTweetMutation are the same operation: deletetweet. */
+export function normalizeOperation(name: string): string {
+  return name.toLowerCase().replace(/mutation$/, '');
+}
+
+export type XApiCall =
+  | { kind: 'graphql'; name: string; operation: string }
+  | { kind: 'rest'; path: string };
+
+/** A GraphQL or REST call on an X API origin, else null. */
+export function xApiCall(
+  url: string,
+  origins: readonly string[],
+): XApiCall | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (!origins.includes(parsed.origin)) return null;
+  const graphql =
+    /^(?:\/i\/api)?\/graphql\/[A-Za-z0-9_-]{1,64}\/([A-Za-z0-9_]{1,80})\/?$/.exec(
+      parsed.pathname,
+    );
+  if (graphql)
+    return {
+      kind: 'graphql',
+      name: graphql[1]!,
+      operation: normalizeOperation(graphql[1]!),
+    };
+  const rest = /^(?:\/i\/api)?\/1\.1\/(.{1,200})$/.exec(parsed.pathname);
+  if (rest) return { kind: 'rest', path: rest[1]! };
+  return null;
+}
+
+const DENIED_OPERATIONS = new Set([
+  'createtweet',
+  'createnotetweet',
+  'deletetweet',
+  'favoritetweet',
+  'unfavoritetweet',
+  'createretweet',
+  'deleteretweet',
+  'createbookmark',
+  'deletebookmark',
+]);
+const DENIED_REST = new Set([
+  'friendships/create.json',
+  'friendships/destroy.json',
+  'blocks/create.json',
+  'mutes/users/create.json',
+  'mutes/users/destroy.json',
+  'blocks/destroy.json',
+  'dm/new2.json',
+  'account/settings.json',
+  'account/update_profile.json',
+]);
+
+/** A normalized operation that deletes a post or undoes a repost. */
+export function deletionOperation(operation: string): boolean {
+  return (
+    operation === 'deletetweet' ||
+    operation === 'deleteretweet' ||
+    operation === 'unretweet' ||
+    (operation.includes('delete') && operation.includes('tweet')) ||
+    (operation.includes('un') && operation.includes('retweet'))
+  );
+}
+
+/**
+ * A non-GET request on an X API origin that deletes a post or undoes a
+ * repost: a GraphQL operation by its normalized name, a REST
+ * statuses/destroy or statuses/unretweet call, or any other path on those
+ * origins whose last part reads as one (fail closed).
+ */
+export function deletionLike(
+  method: string,
+  url: string,
+  origins: readonly string[],
+): boolean {
+  if (method === 'GET') return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (!origins.includes(parsed.origin)) return false;
+  const call = xApiCall(url, origins);
+  if (call?.kind === 'graphql') return deletionOperation(call.operation);
+  const path = parsed.pathname.toLowerCase();
+  if (/\/statuses\/(?:destroy|unretweet)(?:\/|\.json|$)/.test(path))
+    return true;
+  const last = normalizeOperation(
+    (path.split('/').at(-1) ?? '').replace(/\.json$/, ''),
+  );
+  return /[a-z]/.test(last) && deletionOperation(last);
+}
+
+/** The deny-list on every X API origin and both path forms. */
+export function deniedCall(call: XApiCall | null): boolean {
+  if (!call) return false;
+  return call.kind === 'graphql'
+    ? DENIED_OPERATIONS.has(call.operation)
+    : DENIED_REST.has(call.path);
+}
+
+/** Variables' key paths without values; keys that are not plain names show as ?. */
+export function keyPaths(value: unknown, prefix = '', out: string[] = []) {
+  if (out.length >= 50) return out;
+  if (Array.isArray(value)) {
+    for (const entry of value) keyPaths(entry, `${prefix}[]`, out);
+  } else if (value && typeof value === 'object')
+    for (const [key, entry] of Object.entries(value)) {
+      const name = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key) ? key : '?';
+      const path = prefix ? `${prefix}.${name}` : name;
+      if (!out.includes(path) && out.length < 50) out.push(path);
+      keyPaths(entry, path, out);
+    }
+  return out;
+}
+
+const STATUS_LIKE = /^\d{15,20}$/;
+const REV2_KEYS = { deletetweet: 'tweet_id', deleteretweet: 'source_tweet_id' };
+
+/**
+ * The expected deletion must name the planned status: the planned ID (for an
+ * undo the original ID) is an exact string value in variables, no other
+ * status-like ID (15 to 20 digits, string or number) appears there, and a
+ * measured REV2 key (tweet_id, source_tweet_id) that is present is the
+ * operation's own and holds the planned ID. Anything else, an unparsable
+ * body or no variables object, is not the planned target. The key paths
+ * never carry values.
+ */
+export function mutationBinding(
+  operation: string,
+  body: string | null,
+  id: string,
+): { ok: boolean; keyPaths: string[] } {
+  if (!body || body.length > 65536 || !/^\d{1,40}$/.test(id))
+    return { ok: false, keyPaths: [] };
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return { ok: false, keyPaths: [] };
+  }
+  const variables =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as { variables?: unknown }).variables
+      : undefined;
+  if (!variables || typeof variables !== 'object' || Array.isArray(variables))
+    return { ok: false, keyPaths: keyPaths(value) };
+  const paths = keyPaths(variables);
+  let planned = false,
+    other = false;
+  const walk = (entry: unknown) => {
+    if (typeof entry === 'string') {
+      if (entry === id) planned = true;
+      else if (STATUS_LIKE.test(entry)) other = true;
+    } else if (typeof entry === 'number') {
+      if (Number.isFinite(entry) && Math.abs(entry) >= 1e14) other = true;
+    } else if (Array.isArray(entry)) entry.forEach(walk);
+    else if (entry && typeof entry === 'object')
+      Object.values(entry).forEach(walk);
+  };
+  walk(variables);
+  const record = variables as Record<string, unknown>;
+  const own = REV2_KEYS[operation as keyof typeof REV2_KEYS] as
+    string | undefined;
+  const rev2 = Object.values(REV2_KEYS).some((key) => key in record);
+  const rev2Ok = !rev2 || (own !== undefined && record[own] === id);
+  return { ok: planned && !other && rev2Ok, keyPaths: paths };
+}

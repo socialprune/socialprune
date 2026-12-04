@@ -209,7 +209,9 @@ async function harness(
           const driver = await pageDriver({
             context,
             origin: fake.origin,
-            allowedOrigins: [fake.origin],
+            // X-API-1: the fake's second host, as api.x.com.
+            apiOrigin: fake.apiOrigin,
+            allowedOrigins: [fake.origin, fake.apiOrigin],
             confirmationOrigin: options.confirmationOrigin,
             responseTimeoutMs: 5_000,
             signal: options.signal,
@@ -1171,6 +1173,82 @@ test('X-STEPS-1 German new markup: a confirm dialog that never renders stops cou
     expect(JSON.stringify(report.step)).not.toMatch(
       new RegExp(`1001|${FIXTURE.account.handle}|127\\.0\\.0\\.1`),
     );
+  } finally {
+    await h.close();
+  }
+});
+// X-API-1 (run 53255956): X sends its deletion to api.x.com as
+// /graphql/<id>/deleteTweetMutation; the fake's second host plays api.x.com.
+test.each([false, true])(
+  'X-API-1 a deletion and an undo sent to the API host in the new forms are bound, answered and confirmed, new markup %s',
+  async (newMarkup) => {
+    const h = await harness(['1001', '1004', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(newMarkup);
+    fake.setLanguage(newMarkup);
+    fake.variants.set('1001', 'api-host');
+    fake.variants.set('1004', 'api-host');
+    try {
+      expect(await h.launch()).toMatchObject({
+        completed: 2,
+        endReason: 'done',
+      });
+      const posts = fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      );
+      expect(posts.map((r) => [r.host, r.path])).toEqual([
+        [
+          new URL(fake.apiOrigin).host,
+          '/graphql/generated/deleteTweetMutation',
+        ],
+        [
+          new URL(fake.apiOrigin).host,
+          '/graphql/generated/deleteRetweetMutation',
+        ],
+      ]);
+      expect(posts.map((r) => r.target)).toEqual([
+        '1001',
+        newMarkup ? '71004' : '1004',
+      ]);
+      expect(
+        (await h.store.browserJournal()).attempts.map((a) => a.state),
+      ).toEqual(['sending', 'deleted', 'sending', 'deleted']);
+    } finally {
+      await h.close();
+    }
+  },
+);
+test('X-API-1 German new markup: a deletion on the API host naming another post is aborted before it reaches the fake', async () => {
+  const h = await harness(['1001', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1001', 'api-wrong-target');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'X_MUTATION_TARGET',
+    });
+    expect(
+      fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      ),
+    ).toHaveLength(0);
+    expect(fake.gone.size).toBe(0);
+    expect(h.notices).toContain('Stop detail: X_MUTATION_TARGET\n');
+    const runId = (await h.store.browserJournal()).runs.at(-1)!.runId;
+    const report = (await h.structureReport(runId)) as unknown as {
+      mutations: unknown[];
+    };
+    expect(report.mutations).toEqual([
+      {
+        outcome: 'aborted-target',
+        operation: 'deletetweet',
+        keyPaths: ['tweetId', 'dark_request'],
+      },
+    ]);
+    expect(JSON.stringify(report.mutations)).not.toMatch(/9999|1001/);
   } finally {
     await h.close();
   }

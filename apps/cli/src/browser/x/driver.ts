@@ -2,9 +2,17 @@ import type { BrowserContext, Locator, Page } from 'playwright-core';
 import { CliError } from '../../cli/errors.ts';
 import type { BrowserRequest } from '../../workspace/browser-journal.ts';
 import { xSelectors } from './selectors.ts';
-import { authorFromHref, mutationTarget } from './markup.ts';
+import { authorFromHref } from './markup.ts';
 import { restrictOrigins } from '../network.ts';
-import { unexpectedAction } from './fill/read.ts';
+import {
+  deletionLike,
+  deniedCall,
+  keyPaths,
+  mutationBinding,
+  normalizeOperation,
+  xApiCall,
+  xApiOrigins,
+} from './api.ts';
 import { launchRunBrowser, waitForBrowserClose } from '../launch.ts';
 import { xRunPages } from './pages.ts';
 import type { XRunPages } from './pages.ts';
@@ -39,6 +47,12 @@ export function bodyShape(value: unknown, prefix = ''): string[] {
     })
     .sort();
 }
+export interface XMutationRecord {
+  outcome: 'aborted-target' | 'aborted-unexpected' | 'unanswered';
+  /** Normalized GraphQL operation, 'rest' or 'other'; null when none was sent. */
+  operation: string | null;
+  keyPaths: string[];
+}
 export interface BrowserDriver {
   showConfirmation(url: string): Promise<void>;
   account(): Promise<string>;
@@ -66,6 +80,12 @@ export interface BrowserDriver {
   abortedHosts?: Record<string, number>;
   rateWindows?: XResponseWindows;
   language?(): Promise<string>;
+  /**
+   * X-API-1: content-free records of aborted deletion-like requests and of
+   * an expected deletion whose answer did not match: the normalized
+   * operation and the variables' key paths, never values.
+   */
+  mutations?(): XMutationRecord[];
   /** Closed-count snapshot of the run's page discipline. */
   pages?(): ContextPages;
   /** Stops the page discipline when the run ends; the window stays open. */
@@ -84,6 +104,11 @@ export const X_PRODUCTION_TIMEOUTS = {
 export async function pageDriver(options: {
   context: BrowserContext;
   origin: string;
+  /**
+   * X-API-1: a generated second API origin (the fakes); production derives
+   * api.x.com from the x.com origin.
+   */
+  apiOrigin?: string;
   allowedOrigins: readonly string[];
   confirmationOrigin?: string;
   responseTimeoutMs: number;
@@ -144,8 +169,16 @@ export async function pageDriver(options: {
   const pending = new Set<Promise<void>>();
   const requestIds = new WeakMap<object, BrowserRequest>();
   const abortedHosts: Record<string, number> = {};
+  // X-API-1: x.com and api.x.com in production; the fake's two origins.
+  const apiOrigins = xApiOrigins(options.origin, options.apiOrigin);
+  const mutationRecords: XMutationRecord[] = [];
+  const noteMutation = (record: XMutationRecord) => {
+    if (mutationRecords.length < 20) mutationRecords.push(record);
+  };
+  // The expected request's key paths once the guard let it pass.
+  let sentShape: { operation: string; keyPaths: string[] } | null = null;
   const rateWindows = new XResponseWindows(
-    options.origin === X_ORIGIN ? undefined : options.origin,
+    options.origin === X_ORIGIN ? undefined : apiOrigins,
   );
   let rateLimited = false;
   let projectionError: Error | undefined;
@@ -211,24 +244,57 @@ export async function pageDriver(options: {
         await route.abort();
         return;
       }
+      // X-API-1: one reading for both hosts, both path forms and both name
+      // forms (DeleteTweet, deleteTweetMutation).
+      const call = xApiCall(request.url(), apiOrigins);
+      const operation =
+        call?.kind === 'graphql' ? call.operation : call ? 'rest' : 'other';
+      const variablesPaths = () => {
+        try {
+          const body: unknown = JSON.parse(request.postData() ?? 'null');
+          return keyPaths(
+            body && typeof body === 'object' && !Array.isArray(body)
+              ? (body as { variables?: unknown }).variables
+              : undefined,
+          );
+        } catch {
+          return [];
+        }
+      };
       if (
-        unexpectedAction(request.method(), request.url(), options.origin) &&
-        url.pathname.split('/').at(-1) !== expectedMutation
+        call?.kind === 'graphql' &&
+        expectedMutation !== null &&
+        call.operation === expectedMutation
       ) {
-        mutation = true;
-        await route.abort('blockedbyclient');
-        return;
-      }
-      // REV2: the expected deletion must name the planned status itself.
-      const operation = url.pathname.split('/').at(-1);
-      if (
-        (operation === 'DeleteTweet' || operation === 'DeleteRetweet') &&
-        (operation !== expectedMutation ||
-          !expectedTarget ||
-          !mutationTarget(operation, request.postData(), expectedTarget))
-      ) {
+        // REV2 / X-API-1: the expected deletion must name the planned status.
+        const binding = expectedTarget
+          ? mutationBinding(call.operation, request.postData(), expectedTarget)
+          : { ok: false, keyPaths: variablesPaths() };
+        if (!binding.ok) {
+          noteMutation({
+            outcome: 'aborted-target',
+            operation,
+            keyPaths: binding.keyPaths,
+          });
+          wrongTarget = true;
+          rejectTarget(new CliError('X_MUTATION_TARGET'));
+          await route.abort('blockedbyclient');
+          return;
+        }
+        sentShape = { operation, keyPaths: binding.keyPaths };
+      } else if (deletionLike(request.method(), request.url(), apiOrigins)) {
+        // Any other deletion or undo of a repost: never the current attempt.
+        noteMutation({
+          outcome: 'aborted-unexpected',
+          operation,
+          keyPaths: variablesPaths(),
+        });
         wrongTarget = true;
         rejectTarget(new CliError('X_MUTATION_TARGET'));
+        await route.abort('blockedbyclient');
+        return;
+      } else if (deniedCall(call)) {
+        mutation = true;
         await route.abort('blockedbyclient');
         return;
       }
@@ -407,6 +473,7 @@ export async function pageDriver(options: {
     abortedHosts,
     rateWindows,
     pages: () => pages.snapshot(),
+    mutations: () => mutationRecords.map((record) => ({ ...record })),
     async language() {
       return (await page(false))
         .locator('html')
@@ -519,16 +586,18 @@ export async function pageDriver(options: {
         }
         throw error;
       }
-      const operation =
-        action === 'delete-post' ? 'DeleteTweet' : 'DeleteRetweet';
+      // X-API-1: the normalized operation, on either API origin and either
+      // GraphQL path form (DeleteTweet and deleteTweetMutation alike).
+      const operation = normalizeOperation(
+        action === 'delete-post' ? 'DeleteTweet' : 'DeleteRetweet',
+      );
       const response = current
         .waitForResponse(
           (response) => {
-            const url = new URL(response.url());
+            const call = xApiCall(response.url(), apiOrigins);
             return (
-              url.origin === options.origin &&
-              url.pathname.split('/').at(-1) === operation &&
-              url.pathname.includes('/graphql/') &&
+              call?.kind === 'graphql' &&
+              call.operation === operation &&
               response.request().method() === 'POST'
             );
           },
@@ -549,6 +618,7 @@ export async function pageDriver(options: {
         );
       expectedMutation = operation;
       expectedTarget = target;
+      sentShape = null;
       let receipt:
         | { method: string; path: string; status: number; shape: string[] }
         | undefined;
@@ -566,8 +636,19 @@ export async function pageDriver(options: {
         }
         const answer = await Promise.race([response, rateStop, targetStop]);
         if (wrongTarget) throw new CliError('X_MUTATION_TARGET');
-        if (!answer || current.isClosed() || current.url() !== startingUrl)
+        if (!answer || current.isClosed() || current.url() !== startingUrl) {
+          // X-API-1: what left, without values, when no answer matched.
+          const sent = sentShape as {
+            operation: string;
+            keyPaths: string[];
+          } | null;
+          noteMutation({
+            outcome: 'unanswered',
+            operation: sent?.operation ?? null,
+            keyPaths: sent?.keyPaths ?? [],
+          });
           return { state: 'ambiguous', code: 'RESPONSE_UNKNOWN' };
+        }
         receipt = {
           method: answer.request().method(),
           path: new URL(answer.url()).pathname,

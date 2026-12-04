@@ -1115,6 +1115,11 @@ export async function runWithDependencies(
               ...(error instanceof CliError && error.stepDiagnostic
                 ? { step: error.stepDiagnostic }
                 : {}),
+              // X-API-1: aborted or unanswered deletion requests, key paths
+              // of their variables only.
+              ...(browser?.mutations?.().length
+                ? { mutations: browser.mutations() }
+                : {}),
             }),
             { flag: 'wx' },
           );

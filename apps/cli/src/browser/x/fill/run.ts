@@ -45,6 +45,7 @@ import type { PlatformCheckReason } from '../../../cli/errors.ts';
 import { planFill, fillSummary } from './plan.ts';
 import type { FillPlan } from './plan.ts';
 import { isPostAnswer, unexpectedAction } from './read.ts';
+import { xApiOrigins } from '../api.ts';
 import { extract } from './extract.ts';
 import { mergeFillMedia } from './media.ts';
 import { structureReport, errorStop, XResponseWindows } from './report.ts';
@@ -88,6 +89,8 @@ export interface FillOptions {
 }
 export interface FillDependencies {
   origin: string;
+  /** X-API-1: a generated second API origin; production derives api.x.com. */
+  apiOrigin?: string;
   /** Injected generated media origin, never selected by the production entry. */
   testResponseOrigin?: string;
   port: number;
@@ -567,9 +570,17 @@ export async function runFillWithDependencies(
         requests.push(record);
         requestRecords.set(request, record);
         persist(record);
-        if (unexpectedAction(request.method(), request.url(), deps.origin))
-          action = true;
       }
+      // X-API-1: the guard reads every X API origin (api.x.com too), not only
+      // the web origin whose requests this run records.
+      if (
+        unexpectedAction(
+          request.method(),
+          request.url(),
+          xApiOrigins(deps.origin, deps.apiOrigin),
+        )
+      )
+        action = true;
     });
     context.on('response', (response) => {
       const record = requestRecords.get(response.request());

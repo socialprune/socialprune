@@ -38,8 +38,15 @@ export type Variant =
   // after the click before them, as real X renders them; or the dialog never
   // appears after the menu click.
   | 'late-steps'
-  | 'no-dialog';
+  | 'no-dialog'
+  // X-API-1: the page sends its deletion to a second host (api origin) as
+  // POST /graphql/<id>/deleteTweetMutation with an unmeasured body key; or
+  // that request names another post.
+  | 'api-host'
+  | 'api-wrong-target';
 export async function fakeX(port = TEST_PORTS.x) {
+  // X-API-1: the same server under a second host name, as api.x.com.
+  const apiOrigin = `http://localhost:${port}`;
   const variants = new Map<string, Variant>();
   const scripts = new Map<string, string>();
   const rateHeaders = new Map<string, Record<string, string>>();
@@ -56,6 +63,8 @@ export async function fakeX(port = TEST_PORTS.x) {
     id: string | null;
     /** REV3: the status ID the deletion body named, as sent. */
     target?: string;
+    /** X-API-1: the Host header, so a case can tell the API host apart. */
+    host?: string;
     at: number;
   }[] = [];
   const sockets = new Set<Socket>();
@@ -93,7 +102,22 @@ export async function fakeX(port = TEST_PORTS.x) {
   const server = createServer((request, response) => {
     const path = request.url ?? '';
     const id = /\/status\/(\d+)$/.exec(path)?.[1] ?? null;
-    requests.push({ method: request.method ?? '', path, id, at: Date.now() });
+    requests.push({
+      method: request.method ?? '',
+      path,
+      id,
+      host: request.headers.host ?? '',
+      at: Date.now(),
+    });
+    // X-API-1: the API host answers cross-origin like api.x.com does.
+    response.setHeader('Access-Control-Allow-Origin', '*');
+    if (request.method === 'OPTIONS') {
+      response.setHeader('Access-Control-Allow-Methods', 'POST');
+      response.setHeader('Access-Control-Allow-Headers', 'content-type');
+      response.writeHead(204);
+      response.end();
+      return;
+    }
     if (path === '/i/api/generated-limit') {
       response.writeHead(429);
       response.end();
@@ -115,17 +139,23 @@ export async function fakeX(port = TEST_PORTS.x) {
       request.on('end', () => {
         // X-UMBAU-1 REV2: the body as X's web client sends it, with the
         // status ID in variables.tweet_id or variables.source_tweet_id.
+        // X-API-1: the API host's body names the post as tweetId or
+        // sourceTweetId (the fake's model; X's key is unmeasured).
         const sent = JSON.parse(bytes) as {
-          variables?: { tweet_id?: string; source_tweet_id?: string };
+          variables?: {
+            tweet_id?: string;
+            source_tweet_id?: string;
+            tweetId?: string;
+            sourceTweetId?: string;
+          };
         };
+        const source =
+          sent.variables?.source_tweet_id ?? sent.variables?.sourceTweetId;
         const raw =
-          sent.variables?.tweet_id ?? sent.variables?.source_tweet_id ?? '';
+          sent.variables?.tweet_id ?? sent.variables?.tweetId ?? source ?? '';
         // REV3: on new markup an undo names the original, 7<repost id>.
         const value = {
-          id:
-            newMarkup && sent.variables?.source_tweet_id && /^7\d+$/.test(raw)
-              ? raw.slice(1)
-              : raw,
+          id: newMarkup && source && /^7\d+$/.test(raw) ? raw.slice(1) : raw,
         };
         requests[requests.length - 1]!.id = value.id;
         requests[requests.length - 1]!.target = raw;
@@ -150,7 +180,7 @@ export async function fakeX(port = TEST_PORTS.x) {
           );
           return;
         }
-        const undo = path.endsWith('/DeleteRetweet');
+        const undo = /\/deleteretweet(?:mutation)?$/i.test(path);
         if (undo && keepOriginalOnUndo && variant !== 'unconfirmed')
           undone.add(value.id);
         else if (variant !== 'unconfirmed' && variant !== 'still-present')
@@ -245,6 +275,8 @@ export async function fakeX(port = TEST_PORTS.x) {
     // no article links the repost ID. The original is 7<repost id>.
     const original = `7${id}`;
     const repostPage = newMarkup && repost;
+    // X-API-1: the deletion goes to the second host in the new forms.
+    const apiForm = variant === 'api-host' || variant === 'api-wrong-target';
     const focal = repostPage
       ? `<main><article><a href="/${handle}">${german ? 'Du hast repostet' : 'You reposted'}</a><article><a href="/generated_other">Generated other</a><a href="/generated_other/status/${original}">Dec 1</a><a href="/generated_other/status/${original}/analytics">Views</a><a href="/hashtag/generated">#generated</a><div>Generated original post</div><button aria-label="${name.more}"><svg></svg></button><div aria-label="${german ? 'Reposten' : 'Repost'}"></div>${buttons}</article></article></main>`
       : newMarkup
@@ -271,7 +303,7 @@ export async function fakeX(port = TEST_PORTS.x) {
       : '<div data-testid="toast" hidden id="toast"></div>';
     response.end(`<!doctype html><html><body>${account}${other}${focal}${menu}<div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div>${toast}<script>
     const menu=document.getElementById('menu'), dialog=document.getElementById('dialog'), toast=document.getElementById('toast');
-    async function send(){ const r=await fetch('/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variables:{${repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' ? '9999' : repostPage && variant !== 'repost-id-source' ? original : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
+    async function send(){ const r=await fetch('${apiForm ? `${apiOrigin}/graphql/generated/${repost ? 'deleteRetweetMutation' : 'deleteTweetMutation'}` : `/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}`}',{method:'POST',headers:{'Content-Type':'${apiForm ? 'text/plain' : 'application/json'}'},body:JSON.stringify({variables:{${apiForm ? (repost ? 'sourceTweetId' : 'tweetId') : repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' || variant === 'api-wrong-target' ? '9999' : repostPage && variant !== 'repost-id-source' ? original : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
     document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>menu.hidden=false;
     document.getElementById('delete').onclick=${repost ? 'send' : '()=>{menu.hidden=true;dialog.hidden=false;}'};
     document.getElementById('confirm').onclick=send;
@@ -299,6 +331,7 @@ export async function fakeX(port = TEST_PORTS.x) {
   });
   return {
     origin: `http://127.0.0.1:${port}`,
+    apiOrigin,
     variants,
     scripts,
     rateHeaders,

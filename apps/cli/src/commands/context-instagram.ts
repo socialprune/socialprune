@@ -15,6 +15,9 @@ import {
 } from '../browser/instagram/plan.ts';
 import {
   readContextOrder,
+  checkOrderInclude,
+  includeFingerprint,
+  orderNamesInclude,
   validateContextOrder,
 } from '../browser/instagram/order.ts';
 import { contextPace, paceText } from '../browser/instagram/pace.ts';
@@ -55,7 +58,7 @@ export const contextInstagramCommand = buildCommand({
         parse: String,
         optional: true,
         brief:
-          'Explicit file of Instagram item IDs to reconsider after earlier results',
+          'Explicit file of Instagram item IDs to reconsider after earlier results; with --order only when the order names this file by SHA-256 and nonblank line count',
       },
       'diagnostic-control': {
         kind: 'parsed',
@@ -158,7 +161,6 @@ export const contextInstagramCommand = buildCommand({
       limit < 1 ||
       limit > (flags.order ? 600 : 200) ||
       (flags.json && flags.list) ||
-      (flags.order && flags.include) ||
       (flags['diagnostic-control'] &&
         (!flags.order ||
           flags.limit !== '1' ||
@@ -169,18 +171,33 @@ export const contextInstagramCommand = buildCommand({
       (flags['refresh-likes'] && flags['refresh-replies'])
     )
       throw new CliError('INVALID_ARGUMENTS');
+    // IG-WEITER-105 v1 A: an order may name one include file; an order
+    // without that field keeps refusing --include before the workspace opens.
+    if (flags.order && flags.include && !(await orderNamesInclude(flags.order)))
+      throw new CliError('INVALID_ARGUMENTS');
     if (!flags.dryRun && flags['refresh-replies'] && !flags.order)
       throw new CliError('CONTEXT_ORDER_INVALID');
     if (!flags.dryRun && !flags.order && (flags.json || !this.stdoutIsTerminal))
       throw new CliError('NOT_INTERACTIVE');
     const include = new Set<string>(),
       exclude = new Set<string>();
-    for (const [file, ids] of [
-      [flags.include, include],
-      [flags.exclude, exclude],
+    // The include file is read once; its fingerprint and its IDs come from
+    // the same bytes.
+    const includeBytes = flags.include
+      ? await readFile(flags.include)
+      : undefined;
+    const includeSeen = includeBytes
+      ? includeFingerprint(includeBytes)
+      : undefined;
+    for (const [text, ids] of [
+      [includeBytes?.toString('utf8'), include],
+      [
+        flags.exclude ? await readFile(flags.exclude, 'utf8') : undefined,
+        exclude,
+      ],
     ] as const)
-      if (file)
-        for (const line of (await readFile(file, 'utf8')).split(/\r?\n/)) {
+      if (text !== undefined)
+        for (const line of text.split(/\r?\n/)) {
           const value = line.trim();
           if (!value) continue;
           if (!InstagramItemIdSchema.safeParse(value).success)
@@ -242,6 +259,8 @@ export const contextInstagramCommand = buildCommand({
         Boolean(plan.refreshLikes),
         Boolean(plan.refreshReplies),
       );
+      // Before any browser or profile, in a dry run and in a run.
+      checkOrderInclude(order, includeSeen);
       if (diagnosticControl && order?.value.listDiagnostic !== true)
         throw new CliError('CONTEXT_ORDER_INVALID');
       const pace = contextPace(order, plan.canary);

@@ -8,7 +8,10 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { expect, test, vi, onTestFinished } from 'vitest';
+import { executeCli } from '../src/cli/adapter.ts';
+import { createNodeContext } from '../src/cli/node-context.ts';
 import { chromium } from '@playwright/test';
 import type { BrowserContext, Page } from '@playwright/test';
 import type { Locator } from 'playwright-core';
@@ -1265,6 +1268,8 @@ async function harness(
   let maxSteps: number | undefined;
   let paceFields: Record<string, unknown> = {};
   let exclude: ReadonlySet<string> = new Set();
+  // IG-INCLUDE-ORDER-1: earlier results the order's include file restores.
+  let includeIds: ReadonlySet<string> = new Set();
   const shown = new Promise<void>((resolve) => {
     started = resolve;
   });
@@ -1313,7 +1318,7 @@ async function harness(
           profile,
           executablePath: chromium.executablePath(),
           list: 'generated-list',
-          include: new Set(),
+          include: includeIds,
           exclude,
           limit,
           order: written,
@@ -1492,6 +1497,14 @@ async function harness(
       Object.assign(
         plan,
         await planContext(store, plan.accountKey, new Set(), exclude),
+      );
+    },
+    /** IG-INCLUDE-ORDER-1: restore earlier results, as --include does. */
+    async setInclude(value: ReadonlySet<string>) {
+      includeIds = new Set(value);
+      Object.assign(
+        plan,
+        await planContext(store, plan.accountKey, includeIds, exclude),
       );
     },
     setLimit(value: number) {
@@ -4820,6 +4833,108 @@ test('B2.2 a full main run confirms a renamed post account on the post as accoun
       ownerCheck: 'account-differs',
       post: { owner: IG_FIXTURE.other.username },
     });
+  } finally {
+    await h.close();
+  }
+});
+// IG-INCLUDE-ORDER-1 (ADR-028 amendment 2026-12-04, IG-WEITER-105 v1 A).
+async function settleOwner(h: Awaited<ReturnType<typeof harness>>) {
+  const writer = new InstagramContextWriter(h.store);
+  await writer.startRun({
+    runId: 'generated-owner-run',
+    accountKey: h.plan.accountKey,
+    planHash: h.plan.hash,
+    startedAt: '2026-10-14T11:00:00.000Z',
+  });
+  await writer.sending({
+    runId: 'generated-owner-run',
+    attemptId: 'generated-owner-send',
+    itemId: h.fixture.items[0]!.id,
+    at: '2026-10-14T11:00:00.000Z',
+  });
+  await writer.settle({
+    attemptId: 'generated-owner-send',
+    state: 'unconfirmed',
+    code: 'owner',
+    at: '2026-10-14T11:00:00.000Z',
+  });
+}
+test('IG-INCLUDE-ORDER-1 an ordered run naming the include file restores a comment settled unconfirmed/owner and confirms it as account-differs', async () => {
+  const h = await harness('renamed', 2);
+  await fullRunReady(h);
+  try {
+    await settleOwner(h);
+    await h.setInclude(new Set([h.fixture.items[0]!.id]));
+    expect(h.plan.rows.map((row) => row.item.id)).toContain(
+      h.fixture.items[0]!.id,
+    );
+    expect(await h.start('no-canary'), h.notices.join('')).toMatchObject({
+      completed: 1,
+      endReason: 'done',
+    });
+    expect(
+      await h.store.read((tx) =>
+        tx.instagramContext.get(h.fixture.items[0]!.id),
+      ),
+    ).toMatchObject({ confirmedBy: 'post', ownerCheck: 'account-differs' });
+  } finally {
+    await h.close();
+  }
+});
+test('IG-INCLUDE-ORDER-1 an order whose include file does not match is refused before any page opens', async () => {
+  const h = await harness('renamed', 2);
+  try {
+    await settleOwner(h);
+    const include = join(h.directory, 'include.txt'),
+      order = join(h.directory, 'order.json');
+    await writeFile(include, `${h.fixture.items[0]!.id}\n`);
+    await h.setInclude(new Set([h.fixture.items[0]!.id]));
+    await writeFile(
+      order,
+      JSON.stringify({
+        scope: 'context-instagram',
+        account: h.plan.handle,
+        givenAt: IG_FIXTURE.now,
+        words: 'Read these generated comments only.',
+        acceptCanary: true,
+        include: {
+          sha256: createHash('sha256').update('other bytes').digest('hex'),
+          lines: 1,
+        },
+      }),
+    );
+    const stdout: string[] = [];
+    const code = await executeCli(
+      [
+        'context',
+        'instagram',
+        '--workspace',
+        h.directory,
+        '--account',
+        h.plan.accountKey,
+        '--include',
+        include,
+        '--order',
+        order,
+        '--plan',
+        h.plan.hash,
+        '--profile',
+        join(h.directory, 'profile'),
+        '--json',
+      ],
+      {
+        ...createNodeContext(
+          { write: (text) => stdout.push(text) },
+          { write: () => {} },
+        ),
+        stdoutIsTerminal: true,
+      },
+    );
+    expect(code).toBe(1);
+    expect(JSON.parse(stdout.join(''))).toMatchObject({
+      error: { code: 'CONTEXT_ORDER_INVALID' },
+    });
+    expect(h.fake.requests).toEqual([]);
   } finally {
     await h.close();
   }

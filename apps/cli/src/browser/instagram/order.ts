@@ -21,7 +21,77 @@ export const ContextOrderSchema = z.strictObject({
   // HUMAN-1 (ADR-028 amendment 2026-11-13): curved pointer paths, uneven
   // scrolling and longer varying waits; this reading scope only.
   humanInput: z.boolean().optional(),
+  // IG-WEITER-105 v1 A (ADR-028 amendment 2026-12-04): the one --include
+  // file this order covers, by the SHA-256 of its exact bytes and the number
+  // of its nonblank lines.
+  include: z
+    .strictObject({
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      lines: z.number().int().min(1).max(100000),
+    })
+    .optional(),
 });
+/** The fingerprint of an --include file, from the exact bytes it was read. */
+export interface IncludeFingerprint {
+  sha256: string;
+  lines: number;
+}
+export function includeFingerprint(bytes: Uint8Array): IncludeFingerprint {
+  return {
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    lines: Buffer.from(bytes)
+      .toString('utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.trim()).length,
+  };
+}
+/**
+ * Whether an order file names an include file. Read before the workspace is
+ * opened, only to keep refusing --include for an order without the field
+ * with INVALID_ARGUMENTS; an unreadable order reads as "no field", as before.
+ */
+export async function orderNamesInclude(path: string): Promise<boolean> {
+  try {
+    const bytes = await readFile(path);
+    if (bytes.length > 65536) return false;
+    const value: unknown = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+    );
+    return (
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Object.hasOwn(value, 'include')
+    );
+  } catch {
+    return false;
+  }
+}
+/**
+ * The order's include field must match the --include file read for this
+ * invocation; an order that names a file needs --include. An order without
+ * the field normally never reaches here with --include (INVALID_ARGUMENTS
+ * earlier), but the order file is read twice: if it lost the field between
+ * the reads, the --include rows must not run under it (FIX1, fail closed).
+ * Without any order the interactive path keeps --include as before.
+ */
+export function checkOrderInclude(
+  order: ContextOrder | undefined,
+  include: IncludeFingerprint | undefined,
+): void {
+  if (!order) return;
+  const named = order.value.include;
+  if (!named) {
+    if (include) throw new CliError('CONTEXT_ORDER_INVALID');
+    return;
+  }
+  if (
+    !include ||
+    include.sha256 !== named.sha256 ||
+    include.lines !== named.lines
+  )
+    throw new CliError('CONTEXT_ORDER_INVALID');
+}
 export interface ContextOrder {
   value: z.input<typeof ContextOrderSchema> & { acceptCanary: boolean };
   sha256: string;

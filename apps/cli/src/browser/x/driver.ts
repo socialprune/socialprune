@@ -8,6 +8,8 @@ import {
   answerConfirmation,
   deletionLike,
   deniedCall,
+  expectedOperation,
+  heldIds,
   keyPaths,
   mutationBinding,
   normalizeOperation,
@@ -53,6 +55,13 @@ export interface XMutationRecord {
   /** Normalized GraphQL operation, 'rest' or 'other'; null when none was sent. */
   operation: string | null;
   keyPaths: string[];
+  /**
+   * X-UNDO-1: during an attempt, whether the variables held the planned
+   * entry ID and the original ID (an undo's target) as exact strings.
+   * Absent outside an attempt or when nothing was sent.
+   */
+  heldPlanned?: boolean;
+  heldOriginal?: boolean;
 }
 export interface XConfirmationRecord {
   /** null: neither the answer nor the toast confirmed. */
@@ -187,6 +196,8 @@ export async function pageDriver(options: {
     expectedMutation: string | null = null,
     // REV2: the status ID the expected mutation must carry in its body.
     expectedTarget: string | null = null,
+    // X-UNDO-1: the planned entry ID of the armed attempt, for the records.
+    expectedEntry: string | null = null,
     wrongTarget = false;
   let rejectTarget: (error: CliError) => void = () => {};
   const targetStop = new Promise<never>((_resolve, reject) => {
@@ -209,7 +220,12 @@ export async function pageDriver(options: {
     if (confirmationRecords.length > 5) confirmationRecords.shift();
   };
   // The expected request's key paths once the guard let it pass.
-  let sentShape: { operation: string; keyPaths: string[] } | null = null;
+  let sentShape: {
+    operation: string;
+    keyPaths: string[];
+    heldPlanned?: boolean;
+    heldOriginal?: boolean;
+  } | null = null;
   const rateWindows = new XResponseWindows(
     options.origin === X_ORIGIN ? undefined : apiOrigins,
   );
@@ -294,13 +310,19 @@ export async function pageDriver(options: {
           return [];
         }
       };
+      // X-UNDO-1: which of the attempt's IDs the variables held, no values.
+      const held = () =>
+        expectedEntry !== null && expectedTarget !== null
+          ? heldIds(request.postData(), expectedEntry, expectedTarget)
+          : {};
       if (
         call?.kind === 'graphql' &&
         request.method() === 'POST' &&
         expectedMutation !== null &&
-        call.operation === expectedMutation
+        expectedOperation(expectedMutation, call.operation)
       ) {
-        // REV2 / X-API-1: the expected deletion must name the planned status.
+        // REV2 / X-API-1: the expected deletion must name the planned status
+        // (an undo: the original), whatever name X gave the undo.
         const binding = expectedTarget
           ? mutationBinding(call.operation, request.postData(), expectedTarget)
           : { ok: false, keyPaths: variablesPaths() };
@@ -309,19 +331,21 @@ export async function pageDriver(options: {
             outcome: 'aborted-target',
             operation,
             keyPaths: binding.keyPaths,
+            ...held(),
           });
           wrongTarget = true;
           rejectTarget(new CliError('X_MUTATION_TARGET'));
           await route.abort('blockedbyclient');
           return;
         }
-        sentShape = { operation, keyPaths: binding.keyPaths };
+        sentShape = { operation, keyPaths: binding.keyPaths, ...held() };
       } else if (deletionLike(request.method(), request.url(), apiOrigins)) {
         // Any other deletion or undo of a repost: never the current attempt.
         noteMutation({
           outcome: 'aborted-unexpected',
           operation,
           keyPaths: variablesPaths(),
+          ...held(),
         });
         wrongTarget = true;
         rejectTarget(new CliError('X_MUTATION_TARGET'));
@@ -632,7 +656,8 @@ export async function pageDriver(options: {
             const call = xApiCall(response.url(), apiOrigins);
             return (
               call?.kind === 'graphql' &&
-              call.operation === operation &&
+              // X-UNDO-1: the undo may be named unretweet in any form.
+              expectedOperation(operation, call.operation) &&
               response.request().method() === 'POST'
             );
           },
@@ -653,6 +678,7 @@ export async function pageDriver(options: {
         );
       expectedMutation = operation;
       expectedTarget = target;
+      expectedEntry = id;
       sentShape = null;
       let receipt:
         | { method: string; path: string; status: number; shape: string[] }
@@ -676,11 +702,19 @@ export async function pageDriver(options: {
           const sent = sentShape as {
             operation: string;
             keyPaths: string[];
+            heldPlanned?: boolean;
+            heldOriginal?: boolean;
           } | null;
           noteMutation({
             outcome: 'unanswered',
             operation: sent?.operation ?? null,
             keyPaths: sent?.keyPaths ?? [],
+            ...(sent?.heldPlanned === undefined
+              ? {}
+              : {
+                  heldPlanned: sent.heldPlanned,
+                  heldOriginal: sent.heldOriginal,
+                }),
           });
           return { state: 'ambiguous', code: 'RESPONSE_UNKNOWN' };
         }
@@ -776,6 +810,7 @@ export async function pageDriver(options: {
       } finally {
         expectedMutation = null;
         expectedTarget = null;
+        expectedEntry = null;
       }
     },
     async flush() {

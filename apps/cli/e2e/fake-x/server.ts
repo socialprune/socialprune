@@ -48,7 +48,10 @@ export type Variant =
   | 'api-unrepost'
   // X-CONFIRM-1: the answer names the post (data.delete_tweet.tweet_results
   // .rest_id, an undo the original) and the page shows no toast.
-  | 'answer-only';
+  | 'answer-only'
+  // X-UNDO-1: the repost undo posted to the API host as
+  // retweetButtonUnretweetMutation {tweetId: <original>}, as in run 41048470.
+  | 'api-unretweet';
 export async function fakeX(port = TEST_PORTS.x) {
   // X-API-1: the same server under a second host name, as api.x.com.
   const apiOrigin = `http://localhost:${port}`;
@@ -158,9 +161,17 @@ export async function fakeX(port = TEST_PORTS.x) {
           sent.variables?.source_tweet_id ?? sent.variables?.sourceTweetId;
         const raw =
           sent.variables?.tweet_id ?? sent.variables?.tweetId ?? source ?? '';
+        // X-UNDO-1: an undo is known by its path too, since
+        // retweetButtonUnretweetMutation names the original as tweetId.
+        const undo = /\/(?:deleteretweet|[a-z]*unretweet)(?:mutation)?$/i.test(
+          path,
+        );
         // REV3: on new markup an undo names the original, 7<repost id>.
         const value = {
-          id: newMarkup && source && /^7\d+$/.test(raw) ? raw.slice(1) : raw,
+          id:
+            newMarkup && (source || undo) && /^7\d+$/.test(raw)
+              ? raw.slice(1)
+              : raw,
         };
         requests[requests.length - 1]!.id = value.id;
         requests[requests.length - 1]!.target = raw;
@@ -185,7 +196,6 @@ export async function fakeX(port = TEST_PORTS.x) {
           );
           return;
         }
-        const undo = /\/deleteretweet(?:mutation)?$/i.test(path);
         if (undo && keepOriginalOnUndo && variant !== 'unconfirmed')
           undone.add(value.id);
         else if (variant !== 'unconfirmed' && variant !== 'still-present')
@@ -308,13 +318,16 @@ export async function fakeX(port = TEST_PORTS.x) {
     const apiForm =
       variant === 'api-host' ||
       variant === 'api-wrong-target' ||
-      variant === 'api-unrepost';
+      variant === 'api-unrepost' ||
+      variant === 'api-unretweet';
     const apiName =
       variant === 'api-unrepost'
         ? 'unrepostMutation'
-        : repost
-          ? 'deleteRetweetMutation'
-          : 'deleteTweetMutation';
+        : variant === 'api-unretweet'
+          ? 'retweetButtonUnretweetMutation'
+          : repost
+            ? 'deleteRetweetMutation'
+            : 'deleteTweetMutation';
     const focal = repostPage
       ? `<main><article><a href="/${handle}">${german ? 'Du hast repostet' : 'You reposted'}</a><article><a href="/generated_other">Generated other</a><a href="/generated_other/status/${original}">Dec 1</a><a href="/generated_other/status/${original}/analytics">Views</a><a href="/hashtag/generated">#generated</a><div>Generated original post</div><button aria-label="${name.more}"><svg></svg></button><div aria-label="${german ? 'Reposten' : 'Repost'}"></div>${buttons}</article></article></main>`
       : newMarkup
@@ -341,7 +354,7 @@ export async function fakeX(port = TEST_PORTS.x) {
       : '<div data-testid="toast" hidden id="toast"></div>';
     response.end(`<!doctype html><html><body>${account}${other}${focal}${menu}<div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div>${toast}<script>
     const menu=document.getElementById('menu'), dialog=document.getElementById('dialog'), toast=document.getElementById('toast');
-    async function send(){ const r=await fetch('${apiForm ? `${apiOrigin}/graphql/generated/${apiName}` : `/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}`}',{method:'POST',headers:{'Content-Type':'${apiForm ? 'text/plain' : 'application/json'}'},body:JSON.stringify({variables:{${apiForm ? (repost ? 'sourceTweetId' : 'tweetId') : repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' || variant === 'api-wrong-target' ? '9999' : repostPage && variant !== 'repost-id-source' ? original : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;${variant === 'answer-only' ? '' : `toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;`}${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
+    async function send(){ const r=await fetch('${apiForm ? `${apiOrigin}/graphql/generated/${apiName}` : `/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}`}',{method:'POST',headers:{'Content-Type':'${apiForm ? 'text/plain' : 'application/json'}'},body:JSON.stringify({variables:{${apiForm ? (repost && variant !== 'api-unretweet' ? 'sourceTweetId' : 'tweetId') : repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' || variant === 'api-wrong-target' ? '9999' : repostPage && variant !== 'repost-id-source' ? original : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;${variant === 'answer-only' ? '' : `toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;`}${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
     document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>menu.hidden=false;
     document.getElementById('delete').onclick=${repost ? 'send' : '()=>{menu.hidden=true;dialog.hidden=false;}'};
     document.getElementById('confirm').onclick=send;

@@ -258,6 +258,9 @@ test('X-API-1 an expected deletion without a matching answer records its key pat
       outcome: 'unanswered',
       operation: 'deletetweet',
       keyPaths: ['tweetId', 'dark_request'],
+      // X-UNDO-1: a deletion's planned entry is its own target.
+      heldPlanned: true,
+      heldOriginal: true,
     },
   ]);
 });

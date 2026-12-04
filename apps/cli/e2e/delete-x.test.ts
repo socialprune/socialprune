@@ -1246,6 +1246,9 @@ test('X-API-1 German new markup: a deletion on the API host naming another post 
         outcome: 'aborted-target',
         operation: 'deletetweet',
         keyPaths: ['tweetId', 'dark_request'],
+        // X-UNDO-1: the body named neither the planned post nor its target.
+        heldPlanned: false,
+        heldOriginal: false,
       },
     ]);
     expect(JSON.stringify(report.mutations)).not.toMatch(/9999|1001/);
@@ -1281,6 +1284,9 @@ test('X-API-1 REV1 German new markup: a repost undo sent as unrepostMutation is 
         outcome: 'aborted-unexpected',
         operation: 'unrepost',
         keyPaths: ['sourceTweetId', 'dark_request'],
+        // X-UNDO-1: the undo named the original, not the repost entry.
+        heldPlanned: false,
+        heldOriginal: true,
       },
     ]);
     expect(JSON.stringify(report.mutations)).not.toMatch(/1004/);
@@ -1330,6 +1336,48 @@ test.each([false, true])(
         ['answer', 'confirms', false],
       ]);
       expect(JSON.stringify(report.confirmation)).not.toMatch(/1001|1004/);
+    } finally {
+      await h.close();
+    }
+  },
+);
+// X-UNDO-1 (run 41048470): X's page undoes a repost as
+// retweetButtonUnretweetMutation {tweetId} on the API host.
+test.each([false, true])(
+  'X-UNDO-1 an undo sent as retweetButtonUnretweetMutation naming the original undoes the repost and passes the repost check, new markup %s',
+  async (newMarkup) => {
+    const h = await harness(['1004', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(newMarkup);
+    fake.setLanguage(newMarkup);
+    fake.variants.set('1004', 'api-unretweet');
+    try {
+      expect(await h.launch()).toMatchObject({
+        completed: 1,
+        endReason: 'done',
+      });
+      const posts = fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      );
+      expect(posts.map((r) => [r.host, r.path, r.target])).toEqual([
+        [
+          new URL(fake.apiOrigin).host,
+          '/graphql/generated/retweetButtonUnretweetMutation',
+          newMarkup ? '71004' : '1004',
+        ],
+      ]);
+      const journal = await h.store.browserJournal();
+      expect(journal.attempts.map((a) => a.state)).toEqual([
+        'sending',
+        'deleted',
+      ]);
+      const run = journal.runs.at(-1)! as unknown as {
+        canaryChecks: { action: string; result: string }[];
+      };
+      expect(run.canaryChecks.map((c) => [c.action, c.result])).toEqual([
+        ['undo-repost', 'passed'],
+      ]);
     } finally {
       await h.close();
     }

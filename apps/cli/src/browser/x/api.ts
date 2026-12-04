@@ -175,6 +175,44 @@ function idsIn(
 }
 
 /**
+ * X-UNDO-1 (run 41048470): X's page undid a repost as
+ * retweetButtonUnretweetMutation. The armed deletion deletetweet accepts only
+ * itself; the armed undo deleteretweet accepts itself and any normalized
+ * name containing unretweet. Nothing else is the expected request.
+ */
+export function expectedOperation(armed: string, operation: string): boolean {
+  if (armed === 'deletetweet') return operation === 'deletetweet';
+  if (armed === 'deleteretweet')
+    return operation === 'deleteretweet' || operation.includes('unretweet');
+  return false;
+}
+
+/**
+ * X-UNDO-1: whether a request's variables hold the planned entry ID and the
+ * original ID as exact strings; two closed booleans, never values.
+ */
+export function heldIds(
+  body: string | null,
+  entry: string,
+  original: string,
+): { heldPlanned: boolean; heldOriginal: boolean } {
+  let variables: unknown;
+  try {
+    const value: unknown = JSON.parse(body ?? 'null');
+    variables =
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as { variables?: unknown }).variables
+        : undefined;
+  } catch {
+    variables = undefined;
+  }
+  return {
+    heldPlanned: idsIn(variables, entry).planned,
+    heldOriginal: idsIn(variables, original).planned,
+  };
+}
+
+/**
  * X-CONFIRM-1 (run b11c2c4e): X answered the deletion 200 with
  * data.delete_tweet.tweet_results.{id, rest_id} and showed no toast the run
  * could read. The answer itself confirms when it is an object without

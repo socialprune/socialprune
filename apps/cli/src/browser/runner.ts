@@ -28,7 +28,7 @@ import {
 } from './profile.ts';
 import type { BrowserDriver } from './x/driver.ts';
 import { focalDiagnosticLine, stepDiagnosticLine } from './x/markup.ts';
-import { productionDriver } from './x/driver.ts';
+import { confirmDetailLine, productionDriver } from './x/driver.ts';
 import { dateInZone, productionPace } from './pace.ts';
 import type { Pace } from './pace.ts';
 import type { WindowPlacement } from './launch.ts';
@@ -1120,6 +1120,11 @@ export async function runWithDependencies(
               ...(browser?.mutations?.().length
                 ? { mutations: browser.mutations() }
                 : {}),
+              // X-CONFIRM-1: how the last attempts were confirmed, counts
+              // only (the journal receipt has no field for it).
+              ...(browser?.confirmations?.().length
+                ? { confirmation: browser.confirmations() }
+                : {}),
             }),
             { flag: 'wx' },
           );
@@ -1163,6 +1168,9 @@ export async function runWithDependencies(
             options.notice(focalDiagnosticLine(error.focalDiagnostic));
           if (error instanceof CliError && error.stepDiagnostic)
             options.notice(stepDiagnosticLine(error.stepDiagnostic));
+          const lastConfirmation = browser?.confirmations?.().at(-1);
+          if (lastConfirmation)
+            options.notice(confirmDetailLine(lastConfirmation));
         } else if (longWindow) options.notice('Stop detail: x-window-long\n');
         if (browser?.rateWindows)
           options.notice(

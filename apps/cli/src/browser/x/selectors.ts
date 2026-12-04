@@ -542,6 +542,33 @@ export const xSelectors = {
     );
   },
   /**
+   * X-CONFIRM-1: counts for the confirmation after an answer, read only: the
+   * status and alert elements, whether the toast testid exists and whether
+   * any of them holds a confirmation word. No text leaves this function.
+   */
+  async confirmationFacts(page: Page): Promise<{
+    statuses: number;
+    alerts: number;
+    toastTestid: boolean;
+    word: boolean;
+  }> {
+    const statuses = page.locator('[role="status"]');
+    const alerts = page.locator('[role="alert"]');
+    const toast = page.getByTestId('toast');
+    const word = /deleted|gelöscht|undone|rückgängig/i;
+    return {
+      statuses: await statuses.count(),
+      alerts: await alerts.count(),
+      toastTestid: (await toast.count()) > 0,
+      word:
+        (await statuses
+          .or(alerts)
+          .or(toast)
+          .filter({ hasText: word })
+          .count()) > 0,
+    };
+  },
+  /**
    * X-UMBAU-1: what the driver waits for after the answer: the toast testid,
    * or a status or alert element with the exact confirmation text.
    */

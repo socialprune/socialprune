@@ -5,6 +5,7 @@ import { xSelectors } from './selectors.ts';
 import { authorFromHref } from './markup.ts';
 import { restrictOrigins } from '../network.ts';
 import {
+  answerConfirmation,
   deletionLike,
   deniedCall,
   keyPaths,
@@ -53,6 +54,27 @@ export interface XMutationRecord {
   operation: string | null;
   keyPaths: string[];
 }
+export interface XConfirmationRecord {
+  /** null: neither the answer nor the toast confirmed. */
+  confirmedBy: 'answer' | 'toast' | null;
+  answer: 'confirms' | 'no-data' | 'no-id' | 'other-id';
+  /** ms from the answer to the measurement. */
+  ms: number;
+  statuses?: number;
+  alerts?: number;
+  toastTestid?: boolean;
+  word?: boolean;
+}
+/** X-CONFIRM-1: the short diagnostic toast read after a confirming answer. */
+export const X_CONFIRM_READ_MS = 2000;
+/** X-CONFIRM-1: one content-free line for a stop. */
+export function confirmDetailLine(record: XConfirmationRecord): string {
+  return `Confirm detail: confirmedBy=${record.confirmedBy ?? 'none'} answer=${record.answer} ms=${record.ms} ${
+    record.statuses === undefined
+      ? 'facts=unread'
+      : `statuses=${record.statuses} alerts=${record.alerts} toastTestid=${record.toastTestid} word=${record.word}`
+  }\n`;
+}
 export interface BrowserDriver {
   showConfirmation(url: string): Promise<void>;
   account(): Promise<string>;
@@ -86,6 +108,11 @@ export interface BrowserDriver {
    * operation and the variables' key paths, never values.
    */
   mutations?(): XMutationRecord[];
+  /**
+   * X-CONFIRM-1: per deletion attempt after a valid answer (the last five):
+   * which path confirmed, how the answer read and the toast counts.
+   */
+  confirmations?(): XConfirmationRecord[];
   /** Closed-count snapshot of the run's page discipline. */
   pages?(): ContextPages;
   /** Stops the page discipline when the run ends; the window stays open. */
@@ -174,6 +201,12 @@ export async function pageDriver(options: {
   const mutationRecords: XMutationRecord[] = [];
   const noteMutation = (record: XMutationRecord) => {
     if (mutationRecords.length < 20) mutationRecords.push(record);
+  };
+  // X-CONFIRM-1: the last five attempts' confirmation readings.
+  const confirmationRecords: XConfirmationRecord[] = [];
+  const noteConfirmation = (record: XConfirmationRecord) => {
+    confirmationRecords.push(record);
+    if (confirmationRecords.length > 5) confirmationRecords.shift();
   };
   // The expected request's key paths once the guard let it pass.
   let sentShape: { operation: string; keyPaths: string[] } | null = null;
@@ -475,6 +508,7 @@ export async function pageDriver(options: {
     rateWindows,
     pages: () => pages.snapshot(),
     mutations: () => mutationRecords.map((record) => ({ ...record })),
+    confirmations: () => confirmationRecords.map((record) => ({ ...record })),
     async language() {
       return (await page(false))
         .locator('html')
@@ -673,6 +707,34 @@ export async function pageDriver(options: {
           'errors' in body
         )
           return { state: 'ambiguous', code: 'PLATFORM_RESPONSE', receipt };
+        // X-CONFIRM-1: X's own answer confirms when its data names exactly
+        // the planned post (an undo: the original); the toast stays the
+        // second path, unchanged.
+        const answeredAt = Date.now();
+        const reading = answerConfirmation(body, target);
+        const measure = async (confirmedBy: 'answer' | 'toast' | null) => {
+          const facts = await xSelectors
+            .confirmationFacts(current)
+            .catch(() => undefined);
+          noteConfirmation({
+            confirmedBy,
+            answer: reading,
+            ms: Math.max(0, Math.round(Date.now() - answeredAt)),
+            ...(facts ?? {}),
+          });
+        };
+        if (reading === 'confirms') {
+          // One short read for the diagnostic only; it never decides.
+          await xSelectors
+            .confirmationLocator(current, action)
+            .waitFor({
+              state: 'visible',
+              timeout: Math.min(X_CONFIRM_READ_MS, options.responseTimeoutMs),
+            })
+            .catch(() => undefined);
+          await measure('answer');
+          return { state: 'deleted', code: null, receipt };
+        }
         try {
           await Promise.race([
             xSelectors.confirmationLocator(current, action).waitFor({
@@ -682,16 +744,20 @@ export async function pageDriver(options: {
             rateStop,
           ]);
           guard();
-          if (!(await xSelectors.confirmation(current, action)))
+          if (!(await xSelectors.confirmation(current, action))) {
+            await measure(null);
             return {
               state: 'ambiguous',
               code: 'CONFIRMATION_MISSING',
               receipt,
             };
+          }
         } catch (error) {
           if (error instanceof CliError) throw error;
+          await measure(null);
           return { state: 'ambiguous', code: 'CONFIRMATION_MISSING', receipt };
         }
+        await measure('toast');
         return { state: 'deleted', code: null, receipt };
       } catch (error) {
         const stop =

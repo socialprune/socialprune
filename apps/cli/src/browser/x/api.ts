@@ -150,6 +150,58 @@ const STATUS_LIKE = /^\d{15,20}$/;
 const REV2_KEYS = { deletetweet: 'tweet_id', deleteretweet: 'source_tweet_id' };
 
 /**
+ * Whether a value holds the planned ID as an exact string, and whether it
+ * holds any other status-like ID (a string of 15 to 20 digits, or a number
+ * of 15 or more digits). Values never leave this walk.
+ */
+function idsIn(
+  value: unknown,
+  id: string,
+): { planned: boolean; other: boolean } {
+  let planned = false,
+    other = false;
+  const walk = (entry: unknown) => {
+    if (typeof entry === 'string') {
+      if (entry === id) planned = true;
+      else if (STATUS_LIKE.test(entry)) other = true;
+    } else if (typeof entry === 'number') {
+      if (Number.isFinite(entry) && Math.abs(entry) >= 1e14) other = true;
+    } else if (Array.isArray(entry)) entry.forEach(walk);
+    else if (entry && typeof entry === 'object')
+      Object.values(entry).forEach(walk);
+  };
+  walk(value);
+  return { planned, other };
+}
+
+/**
+ * X-CONFIRM-1 (run b11c2c4e): X answered the deletion 200 with
+ * data.delete_tweet.tweet_results.{id, rest_id} and showed no toast the run
+ * could read. The answer itself confirms when it is an object without
+ * errors whose data holds the planned ID (for an undo the original ID) as
+ * an exact string and no other status-like ID. Otherwise: no-data, no-id or
+ * other-id, and the toast path decides as before.
+ */
+export function answerConfirmation(
+  body: unknown,
+  id: string,
+): 'confirms' | 'no-data' | 'no-id' | 'other-id' {
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    Array.isArray(body) ||
+    'errors' in body ||
+    !('data' in body)
+  )
+    return 'no-data';
+  const data = body.data;
+  if (!data || typeof data !== 'object' || !/^\d{1,40}$/.test(id))
+    return 'no-data';
+  const { planned, other } = idsIn(data, id);
+  return other ? 'other-id' : planned ? 'confirms' : 'no-id';
+}
+
+/**
  * The expected deletion must name the planned status: the planned ID (for an
  * undo the original ID) is an exact string value in variables, no other
  * status-like ID (15 to 20 digits, string or number) appears there, and a
@@ -178,19 +230,7 @@ export function mutationBinding(
   if (!variables || typeof variables !== 'object' || Array.isArray(variables))
     return { ok: false, keyPaths: keyPaths(value) };
   const paths = keyPaths(variables);
-  let planned = false,
-    other = false;
-  const walk = (entry: unknown) => {
-    if (typeof entry === 'string') {
-      if (entry === id) planned = true;
-      else if (STATUS_LIKE.test(entry)) other = true;
-    } else if (typeof entry === 'number') {
-      if (Number.isFinite(entry) && Math.abs(entry) >= 1e14) other = true;
-    } else if (Array.isArray(entry)) entry.forEach(walk);
-    else if (entry && typeof entry === 'object')
-      Object.values(entry).forEach(walk);
-  };
-  walk(variables);
+  const { planned, other } = idsIn(variables, id);
   const record = variables as Record<string, unknown>;
   const own = REV2_KEYS[operation as keyof typeof REV2_KEYS] as
     string | undefined;

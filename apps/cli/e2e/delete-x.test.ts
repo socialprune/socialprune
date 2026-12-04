@@ -1288,6 +1288,75 @@ test('X-API-1 REV1 German new markup: a repost undo sent as unrepostMutation is 
     await h.close();
   }
 });
+// X-CONFIRM-1 (run b11c2c4e): X answered 200 with data.delete_tweet
+// .tweet_results.rest_id and showed no toast the run could read.
+test.each([false, true])(
+  'X-CONFIRM-1 an answer naming the post without any toast settles deleted and passes both canary checks, new markup %s',
+  async (newMarkup) => {
+    const h = await harness(['1001', '1004', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(newMarkup);
+    fake.setLanguage(newMarkup);
+    fake.variants.set('1001', 'answer-only');
+    fake.variants.set('1004', 'answer-only');
+    try {
+      expect(await h.launch()).toMatchObject({
+        completed: 2,
+        endReason: 'done',
+      });
+      const journal = await h.store.browserJournal();
+      expect(journal.attempts.map((a) => a.state)).toEqual([
+        'sending',
+        'deleted',
+        'sending',
+        'deleted',
+      ]);
+      const run = journal.runs.at(-1)! as unknown as {
+        runId: string;
+        canaryChecks: { action: string; result: string }[];
+      };
+      expect(run.canaryChecks.map((c) => [c.action, c.result])).toEqual([
+        ['delete-post', 'passed'],
+        ['undo-repost', 'passed'],
+      ]);
+      const report = (await h.structureReport(run.runId)) as unknown as {
+        confirmation: { confirmedBy: string; answer: string; word: boolean }[];
+      };
+      expect(
+        report.confirmation.map((c) => [c.confirmedBy, c.answer, c.word]),
+      ).toEqual([
+        ['answer', 'confirms', false],
+        ['answer', 'confirms', false],
+      ]);
+      expect(JSON.stringify(report.confirmation)).not.toMatch(/1001|1004/);
+    } finally {
+      await h.close();
+    }
+  },
+);
+test('X-CONFIRM-1 German new markup: an answer without the post and no confirming toast stays ambiguous with a Confirm detail line', async () => {
+  const h = await harness(['1001', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1001', 'unconfirmed');
+  try {
+    await expect(h.launch()).rejects.toBeDefined();
+    expect((await h.store.browserJournal()).attempts.at(-1)).toMatchObject({
+      state: 'ambiguous',
+      code: 'CONFIRMATION_MISSING',
+    });
+    expect(
+      h.notices.find((text) => text.startsWith('Confirm detail:')),
+    ).toMatch(
+      /^Confirm detail: confirmedBy=none answer=no-id ms=\d+ statuses=1 alerts=0 toastTestid=false word=false\n$/,
+    );
+  } finally {
+    await h.close();
+  }
+});
 
 test('D7 A focal-count stop does not set a warning gate and a same-day corrected plan can start', async () => {
   const h = await harness(['1004']);

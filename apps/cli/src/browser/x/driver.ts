@@ -733,6 +733,11 @@ export async function pageDriver(options: {
             })
             .catch(() => undefined);
           await measure('answer');
+          // REV1: the page's sign-in, lock, limit and warning markers are read
+          // as on the toast path (confirmation() begins with check()); a
+          // marker ends ambiguous PLATFORM_CHECK with its reason.
+          guard();
+          await xSelectors.check(current);
           return { state: 'deleted', code: null, receipt };
         }
         try {

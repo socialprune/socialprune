@@ -195,9 +195,11 @@ export async function fakeX(port = TEST_PORTS.x) {
         // X-CONFIRM-1: the former answers keep their keys but do not name
         // the post as an exact string, so their cases keep the toast path;
         // 'answer-only' answers in the shape X used in run b11c2c4e.
+        // REV1: after-click-limit answers in the real shape too, so its
+        // marker is met on the answer path that real X takes.
         response.end(
           JSON.stringify(
-            variant === 'answer-only'
+            variant === 'answer-only' || variant === 'after-click-limit'
               ? undo
                 ? {
                     data: {

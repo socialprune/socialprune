@@ -15,6 +15,7 @@ vi.mock('./pages.ts', () => ({
 }));
 import { xSelectors } from './selectors.ts';
 import * as api from './api.ts';
+import { CliError } from '../../cli/errors.ts';
 
 /**
  * X-CONFIRM-1 (run b11c2c4e on 3eeea44): X answered the bound deletion 200
@@ -37,7 +38,11 @@ const deleted = (restId: string, extra: Record<string, unknown> = {}) => ({
 });
 async function run(
   answerBody: unknown,
-  options: { toast?: boolean; action?: 'delete-post' | 'undo-repost' } = {},
+  options: {
+    toast?: boolean;
+    action?: 'delete-post' | 'undo-repost';
+    marker?: string;
+  } = {},
 ) {
   const action = options.action ?? 'delete-post';
   let handler!: (route: unknown) => Promise<void>;
@@ -64,6 +69,21 @@ async function run(
   } as unknown as Locator;
   const control = { click: () => Promise.resolve() } as unknown as Locator;
   vi.spyOn(xSelectors, 'state').mockResolvedValue('present');
+  // REV1: the page's markers after the answer; a case may plant one.
+  const check = vi
+    .spyOn(xSelectors, 'check')
+    .mockImplementation(() =>
+      options.marker
+        ? Promise.reject(
+            new CliError(
+              'PLATFORM_CHECK',
+              undefined,
+              undefined,
+              options.marker,
+            ),
+          )
+        : Promise.resolve(),
+    );
   vi.spyOn(xSelectors, 'more').mockResolvedValue(control);
   vi.spyOn(xSelectors, 'deleteMenu').mockResolvedValue(control);
   vi.spyOn(xSelectors, 'confirm').mockResolvedValue(final);
@@ -112,7 +132,7 @@ async function run(
     record: () => Promise.resolve(),
   });
   const result = await driver.delete(planned, action);
-  return { result, driver, toastWaits, toastRead };
+  return { result, driver, toastWaits, toastRead, check };
 }
 test('X-CONFIRM-1 an answer whose data names exactly the planned post confirms without a toast, after one short read', async () => {
   const r = await run(deleted(planned));
@@ -124,6 +144,23 @@ test('X-CONFIRM-1 an answer whose data names exactly the planned post confirms w
     expect.objectContaining({ confirmedBy: 'answer', answer: 'confirms' }),
   ]);
 });
+test('X-CONFIRM-1 REV1 a confirming answer reads the page markers before it settles', async () => {
+  const r = await run(deleted(planned));
+  expect(r.result).toMatchObject({ state: 'deleted' });
+  expect(r.check).toHaveBeenCalled();
+});
+test.each(['marker-rate-limit', 'marker-login', 'notice-text'])(
+  'X-CONFIRM-1 REV1 a confirming answer with %s on the page after the click ends ambiguous PLATFORM_CHECK with that reason',
+  async (marker) => {
+    const r = await run(deleted(planned), { marker });
+    expect(r.result).toMatchObject({
+      state: 'ambiguous',
+      code: 'PLATFORM_CHECK',
+      stop: { code: 'PLATFORM_CHECK', reason: marker },
+    });
+    expect(r.result).toHaveProperty('receipt.status', 200);
+  },
+);
 test('X-CONFIRM-1 an undo answer naming the original confirms', async () => {
   const r = await run(
     {

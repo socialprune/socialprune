@@ -2,7 +2,8 @@ import type { BrowserContext, Locator, Page } from 'playwright-core';
 import { CliError } from '../../cli/errors.ts';
 import type { BrowserRequest } from '../../workspace/browser-journal.ts';
 import { xSelectors } from './selectors.ts';
-import { authorFromHref } from './markup.ts';
+import { authorFromHref, urlClass } from './markup.ts';
+import type { XUrlClass } from './markup.ts';
 import { restrictOrigins } from '../network.ts';
 import {
   answerConfirmation,
@@ -62,6 +63,9 @@ export interface XMutationRecord {
    */
   heldPlanned?: boolean;
   heldOriginal?: boolean;
+  /** X-NAV-1: where the page went after the final click (closed class). */
+  url?: XUrlClass;
+  moved?: boolean;
 }
 export interface XConfirmationRecord {
   /** null: neither the answer nor the toast confirmed. */
@@ -73,6 +77,9 @@ export interface XConfirmationRecord {
   alerts?: number;
   toastTestid?: boolean;
   word?: boolean;
+  /** X-NAV-1: where the page went after the final click (closed class). */
+  url?: XUrlClass;
+  moved?: boolean;
 }
 /** X-CONFIRM-1: the short diagnostic toast read after a confirming answer. */
 export const X_CONFIRM_READ_MS = 2000;
@@ -82,7 +89,7 @@ export function confirmDetailLine(record: XConfirmationRecord): string {
     record.statuses === undefined
       ? 'facts=unread'
       : `statuses=${record.statuses} alerts=${record.alerts} toastTestid=${record.toastTestid} word=${record.word}`
-  }\n`;
+  }${record.url === undefined ? '' : ` url=${record.url} moved=${record.moved}`}\n`;
 }
 export interface BrowserDriver {
   showConfirmation(url: string): Promise<void>;
@@ -213,6 +220,7 @@ export async function pageDriver(options: {
   const noteMutation = (record: XMutationRecord) => {
     if (mutationRecords.length < 20) mutationRecords.push(record);
   };
+  let accountHandle: string | null = null;
   // X-CONFIRM-1: the last five attempts' confirmation readings.
   const confirmationRecords: XConfirmationRecord[] = [];
   const noteConfirmation = (record: XConfirmationRecord) => {
@@ -550,13 +558,16 @@ export async function pageDriver(options: {
           timeout: 30_000,
         });
       guard(false);
-      return Promise.race([
+      const handle = await Promise.race([
         xSelectors.account(
           current,
           Math.min(20_000, options.responseTimeoutMs),
         ),
         rateStop,
       ]);
+      // X-NAV-1: only to class a page as the own profile; never recorded.
+      accountHandle = handle;
+      return handle;
     },
     async inspect(id, kind) {
       return (await openStatus(id, kind)).state;
@@ -697,7 +708,21 @@ export async function pageDriver(options: {
         }
         const answer = await Promise.race([response, rateStop, targetStop]);
         if (wrongTarget) throw new CliError('X_MUTATION_TARGET');
-        if (!answer || current.isClosed() || current.url() !== startingUrl) {
+        // X-NAV-1: where the page went after the click, as a closed class.
+        const closed = current.isClosed();
+        const moved = !closed && current.url() !== startingUrl;
+        const where = closed
+          ? {}
+          : {
+              url: urlClass(
+                current.url(),
+                startingUrl,
+                [id, target],
+                accountHandle,
+              ),
+              moved,
+            };
+        if (!answer || closed) {
           // X-API-1: what left, without values, when no answer matched.
           const sent = sentShape as {
             operation: string;
@@ -715,9 +740,15 @@ export async function pageDriver(options: {
                   heldPlanned: sent.heldPlanned,
                   heldOriginal: sent.heldOriginal,
                 }),
+            ...where,
           });
           return { state: 'ambiguous', code: 'RESPONSE_UNKNOWN' };
         }
+        // X-NAV-1: a page that moved after the click can settle deleted only
+        // through the answer rule; every other outcome there stays
+        // RESPONSE_UNKNOWN, as before, with no toast wait on the new page.
+        const unknownIfMoved = (code: string) =>
+          moved ? 'RESPONSE_UNKNOWN' : code;
         receipt = {
           method: answer.request().method(),
           path: new URL(answer.url()).pathname,
@@ -729,7 +760,11 @@ export async function pageDriver(options: {
           body = await Promise.race([answer.json(), rateStop]);
         } catch {
           guard();
-          return { state: 'ambiguous', code: 'INVALID_RESPONSE', receipt };
+          return {
+            state: 'ambiguous',
+            code: unknownIfMoved('INVALID_RESPONSE'),
+            receipt,
+          };
         }
         receipt.shape = bodyShape(body);
         if (
@@ -740,7 +775,11 @@ export async function pageDriver(options: {
           !('data' in body) ||
           'errors' in body
         )
-          return { state: 'ambiguous', code: 'PLATFORM_RESPONSE', receipt };
+          return {
+            state: 'ambiguous',
+            code: unknownIfMoved('PLATFORM_RESPONSE'),
+            receipt,
+          };
         // X-CONFIRM-1: X's own answer confirms when its data names exactly
         // the planned post (an undo: the original); the toast stays the
         // second path, unchanged.
@@ -755,6 +794,7 @@ export async function pageDriver(options: {
             answer: reading,
             ms: Math.max(0, Math.round(Date.now() - answeredAt)),
             ...(facts ?? {}),
+            ...where,
           });
         };
         if (reading === 'confirms') {
@@ -773,6 +813,12 @@ export async function pageDriver(options: {
           guard();
           await xSelectors.check(current);
           return { state: 'deleted', code: null, receipt };
+        }
+        if (moved) {
+          // X-NAV-1: the answer did not confirm and the page moved; no toast
+          // wait on another page.
+          await measure(null);
+          return { state: 'ambiguous', code: 'RESPONSE_UNKNOWN', receipt };
         }
         try {
           await Promise.race([

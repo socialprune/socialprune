@@ -261,6 +261,9 @@ test('X-API-1 an expected deletion without a matching answer records its key pat
       // X-UNDO-1: a deletion's planned entry is its own target.
       heldPlanned: true,
       heldOriginal: true,
+      // X-NAV-1: the page stayed where it was.
+      url: 'same',
+      moved: false,
     },
   ]);
 });

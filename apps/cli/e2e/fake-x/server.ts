@@ -51,7 +51,10 @@ export type Variant =
   | 'answer-only'
   // X-UNDO-1: the repost undo posted to the API host as
   // retweetButtonUnretweetMutation {tweetId: <original>}, as in run 41048470.
-  | 'api-unretweet';
+  | 'api-unretweet'
+  // X-NAV-1: after the click the page moves to another status (the parent
+  // conversation) before X's answer arrives; the answer names the post.
+  | 'nav-after';
 export async function fakeX(port = TEST_PORTS.x) {
   // X-API-1: the same server under a second host name, as api.x.com.
   const apiOrigin = `http://localhost:${port}`;
@@ -207,9 +210,17 @@ export async function fakeX(port = TEST_PORTS.x) {
         // 'answer-only' answers in the shape X used in run b11c2c4e.
         // REV1: after-click-limit answers in the real shape too, so its
         // marker is met on the answer path that real X takes.
-        response.end(
+        // X-NAV-1: nav-after answers in the real shape 500 ms late, after
+        // its page has moved to another status (300 ms after the click).
+        const end = (payload: string) =>
+          variant === 'nav-after'
+            ? setTimeout(() => response.end(payload), 500)
+            : response.end(payload);
+        end(
           JSON.stringify(
-            variant === 'answer-only' || variant === 'after-click-limit'
+            variant === 'answer-only' ||
+              variant === 'after-click-limit' ||
+              variant === 'nav-after'
               ? undo
                 ? {
                     data: {
@@ -354,7 +365,7 @@ export async function fakeX(port = TEST_PORTS.x) {
       : '<div data-testid="toast" hidden id="toast"></div>';
     response.end(`<!doctype html><html><body>${account}${other}${focal}${menu}<div role="dialog" id="dialog" hidden><button ${attr('confirmationSheetConfirm')} id="confirm">${name.delete}</button></div>${toast}<script>
     const menu=document.getElementById('menu'), dialog=document.getElementById('dialog'), toast=document.getElementById('toast');
-    async function send(){ const r=await fetch('${apiForm ? `${apiOrigin}/graphql/generated/${apiName}` : `/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}`}',{method:'POST',headers:{'Content-Type':'${apiForm ? 'text/plain' : 'application/json'}'},body:JSON.stringify({variables:{${apiForm ? (repost && variant !== 'api-unretweet' ? 'sourceTweetId' : 'tweetId') : repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' || variant === 'api-wrong-target' ? '9999' : repostPage && variant !== 'repost-id-source' ? original : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;${variant === 'answer-only' ? '' : `toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;`}${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
+    async function send(){ ${variant === 'nav-after' ? `setTimeout(()=>history.pushState({},'','/generated_other/status/9${id}'),300);` : ''}const r=await fetch('${apiForm ? `${apiOrigin}/graphql/generated/${apiName}` : `/i/api/graphql/generated/${repost ? 'DeleteRetweet' : 'DeleteTweet'}`}',{method:'POST',headers:{'Content-Type':'${apiForm ? 'text/plain' : 'application/json'}'},body:JSON.stringify({variables:{${apiForm ? (repost && variant !== 'api-unretweet' ? 'sourceTweetId' : 'tweetId') : repost ? 'source_tweet_id' : 'tweet_id'}:'${variant === 'wrong-target' || variant === 'api-wrong-target' ? '9999' : repostPage && variant !== 'repost-id-source' ? original : id}',dark_request:false},queryId:'generated'})}); const b=await r.json(); if(r.status===200&&b.data&&!b.errors){menu.hidden=true;dialog.hidden=true;${variant === 'answer-only' || variant === 'nav-after' ? '' : `toast.textContent='${variant === 'unconfirmed' ? 'Generated result not confirmed' : repost ? name.undone : name.deleted}';toast.hidden=false;`}${variant === 'after-click-limit' ? "const marker=document.createElement('p');marker.dataset.testid='rateLimit';marker.textContent='Rate limit exceeded';document.body.appendChild(marker);" : ''}} }
     document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>menu.hidden=false;
     document.getElementById('delete').onclick=${repost ? 'send' : '()=>{menu.hidden=true;dialog.hidden=false;}'};
     document.getElementById('confirm').onclick=send;

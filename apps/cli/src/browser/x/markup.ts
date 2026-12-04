@@ -163,6 +163,48 @@ export function stepDiagnosticLine(diagnostic: XStepDiagnostic): string {
 }
 /** REV2: the settle wait between the two reads of a new-markup gone page. */
 export const GONE_SETTLE_MS = 1500;
+/**
+ * X-NAV-1 (run 39ec314c): where the page went after the final click, as a
+ * closed class without IDs, handles or URLs. ids are the attempt's own IDs
+ * (the planned entry and, for an undo, the original).
+ */
+export type XUrlClass =
+  | 'same'
+  | 'status-same-id'
+  | 'status-other-id'
+  | 'home'
+  | 'own-profile'
+  | 'other';
+export function urlClass(
+  url: string,
+  startingUrl: string,
+  ids: readonly string[],
+  handle: string | null,
+): XUrlClass {
+  if (url === startingUrl) return 'same';
+  let parsed: URL, start: URL;
+  try {
+    parsed = new URL(url);
+    start = new URL(startingUrl);
+  } catch {
+    return 'other';
+  }
+  if (parsed.origin !== start.origin) return 'other';
+  const status =
+    /^\/(?:[A-Za-z0-9_]{1,50}|i\/web)\/status\/(\d{1,40})(?:\/.*)?$/.exec(
+      parsed.pathname,
+    );
+  if (status)
+    return ids.includes(status[1]!) ? 'status-same-id' : 'status-other-id';
+  if (/^\/home\/?$/.test(parsed.pathname)) return 'home';
+  if (
+    handle &&
+    parsed.pathname.replace(/\/$/, '').toLowerCase() ===
+      `/${handle.toLowerCase()}`
+  )
+    return 'own-profile';
+  return 'other';
+}
 /** The page URL still points at /<name>/status/<id> or /i/web/status/<id>. */
 export function statusUrlBound(url: string, id: string): boolean {
   try {

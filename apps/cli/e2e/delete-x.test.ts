@@ -1383,6 +1383,53 @@ test.each([false, true])(
     }
   },
 );
+// X-NAV-1 (run 39ec314c): X moved the page after the click and answered
+// with the deleted post; the attempt went ambiguous RESPONSE_UNKNOWN.
+test.each([false, true])(
+  'X-NAV-1 a page that moves to another status before the confirming answer settles deleted and the run goes on, new markup %s',
+  async (newMarkup) => {
+    const h = await harness(['1001', '1002', '1004', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(newMarkup);
+    fake.setLanguage(newMarkup);
+    // Every answer in X's real shape, so the run's shape lock holds.
+    fake.variants.set('1001', 'answer-only');
+    fake.variants.set('1004', 'answer-only');
+    fake.variants.set('1002', 'nav-after');
+    try {
+      expect(await h.launch()).toMatchObject({
+        completed: 3,
+        endReason: 'done',
+      });
+      const journal = await h.store.browserJournal();
+      expect(journal.attempts.map((a) => a.state)).toEqual([
+        'sending',
+        'deleted',
+        'sending',
+        'deleted',
+        'sending',
+        'deleted',
+      ]);
+      const report = (await h.structureReport(
+        journal.runs.at(-1)!.runId,
+      )) as unknown as {
+        confirmation: { confirmedBy: string; url: string; moved: boolean }[];
+      };
+      expect(
+        report.confirmation.map((c) => [c.confirmedBy, c.url, c.moved]),
+      ).toContainEqual(['answer', 'status-other-id', true]);
+      expect(
+        report.confirmation.filter((c) => c.moved).map((c) => c.url),
+      ).toEqual(['status-other-id']);
+      expect(JSON.stringify(report.confirmation)).not.toMatch(
+        /1002|generated_other/,
+      );
+    } finally {
+      await h.close();
+    }
+  },
+);
 test('X-CONFIRM-1 German new markup: an answer without the post and no confirming toast stays ambiguous with a Confirm detail line', async () => {
   const h = await harness(['1001', '1005']);
   h.virtualWaits();
@@ -1399,7 +1446,7 @@ test('X-CONFIRM-1 German new markup: an answer without the post and no confirmin
     expect(
       h.notices.find((text) => text.startsWith('Confirm detail:')),
     ).toMatch(
-      /^Confirm detail: confirmedBy=none answer=no-id ms=\d+ statuses=1 alerts=0 toastTestid=false word=false\n$/,
+      /^Confirm detail: confirmedBy=none answer=no-id ms=\d+ statuses=1 alerts=0 toastTestid=false word=false url=same moved=false\n$/,
     );
   } finally {
     await h.close();

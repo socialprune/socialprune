@@ -27,7 +27,7 @@ import {
   writeExtensionReport,
 } from './profile.ts';
 import type { BrowserDriver } from './x/driver.ts';
-import { focalDiagnosticLine } from './x/markup.ts';
+import { focalDiagnosticLine, stepDiagnosticLine } from './x/markup.ts';
 import { productionDriver } from './x/driver.ts';
 import { dateInZone, productionPace } from './pace.ts';
 import type { Pace } from './pace.ts';
@@ -1111,6 +1111,10 @@ export async function runWithDependencies(
               ...(error instanceof CliError && error.focalDiagnostic
                 ? { focal: error.focalDiagnostic }
                 : {}),
+              // X-STEPS-1: counts only, on a step stop inside a deletion.
+              ...(error instanceof CliError && error.stepDiagnostic
+                ? { step: error.stepDiagnostic }
+                : {}),
             }),
             { flag: 'wx' },
           );
@@ -1152,6 +1156,8 @@ export async function runWithDependencies(
           );
           if (error instanceof CliError && error.focalDiagnostic)
             options.notice(focalDiagnosticLine(error.focalDiagnostic));
+          if (error instanceof CliError && error.stepDiagnostic)
+            options.notice(stepDiagnosticLine(error.stepDiagnostic));
         } else if (longWindow) options.notice('Stop detail: x-window-long\n');
         if (browser?.rateWindows)
           options.notice(

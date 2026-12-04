@@ -16,8 +16,9 @@ import {
   repostOriginal,
   settleFocal,
   statusUrlBound,
+  X_STEP_WAIT_MS,
 } from './markup.ts';
-import type { FocalFacts, FocalRead } from './markup.ts';
+import type { FocalFacts, FocalRead, XStepFacts } from './markup.ts';
 
 async function one(
   locator: Locator,
@@ -34,6 +35,25 @@ async function one(
     throw new CliError('PLATFORM_CHECK', undefined, undefined, 'hidden');
   return locator;
 }
+/**
+ * X-STEPS-1: real X renders the menu and the confirm dialog after the click
+ * before them. Wait up to the bound until a candidate of the step is visible,
+ * then read the page's markers again; the caller's single-control check is
+ * unchanged, so none, several or a hidden control still stop.
+ */
+async function appear(
+  page: Page,
+  candidate: Locator,
+  timeoutMs: number,
+): Promise<void> {
+  await candidate
+    .first()
+    .waitFor({ state: 'visible', timeout: timeoutMs })
+    .catch(() => undefined);
+  await xSelectors.check(page);
+}
+const DELETE_NAME = /^(Delete|Löschen)$/;
+const UNDO_NAME = /^(Undo repost|Repost rückgängig machen)$/;
 async function button(
   page: Page | Locator,
   attribute: string,
@@ -420,25 +440,37 @@ export const xSelectors = {
       .catch(() => undefined);
     return button(post, 'caret', /^(More|Mehr)$/);
   },
-  async deleteMenu(page: Page) {
+  async deleteMenu(page: Page, timeoutMs = X_STEP_WAIT_MS) {
     await this.check(page);
     const stable = page.getByTestId('delete');
-    return one(
-      (await stable.count())
-        ? stable
-        : page.getByRole('menuitem', {
-            name: /^(Delete|Löschen)$/,
-            exact: true,
-          }),
-    );
+    const named = page.getByRole('menuitem', {
+      name: DELETE_NAME,
+      exact: true,
+    });
+    await appear(page, stable.or(named), timeoutMs);
+    return one((await stable.count()) ? stable : named);
   },
-  async confirm(page: Page) {
+  async confirm(page: Page, timeoutMs = X_STEP_WAIT_MS) {
     await this.check(page);
-    return button(page, 'confirmationSheetConfirm', /^(Delete|Löschen)$/);
+    await appear(
+      page,
+      page
+        .getByTestId('confirmationSheetConfirm')
+        .or(page.getByRole('button', { name: DELETE_NAME, exact: true })),
+      timeoutMs,
+    );
+    return button(page, 'confirmationSheetConfirm', DELETE_NAME);
   },
-  async repost(page: Page, id: string) {
+  async repost(page: Page, id: string, timeoutMs = X_STEP_WAIT_MS) {
     await this.check(page);
     const post = await this.focalFor(page, id, 'repost');
+    await appear(
+      page,
+      post
+        .getByTestId('unretweet')
+        .or(post.getByRole('button', { name: REPOST_CONTROL })),
+      timeoutMs,
+    );
     // Former: the unretweet testid. Otherwise REV2b/REV3: the single button
     // in the focal post whose aria-label names the repost control and which
     // is pressed (reposted), the control repostState() reads; none or more
@@ -454,17 +486,41 @@ export const xSelectors = {
       post.getByRole('button', { name: REPOST_CONTROL, pressed: true }),
     );
   },
-  async undoRepost(page: Page) {
+  async undoRepost(page: Page, timeoutMs = X_STEP_WAIT_MS) {
     await this.check(page);
     const stable = page.getByTestId('unretweetConfirm');
-    return one(
-      (await stable.count())
-        ? stable
-        : page.getByRole('menuitem', {
-            name: /^(Undo repost|Repost rückgängig machen)$/,
-            exact: true,
-          }),
-    );
+    const named = page.getByRole('menuitem', { name: UNDO_NAME, exact: true });
+    await appear(page, stable.or(named), timeoutMs);
+    return one((await stable.count()) ? stable : named);
+  },
+  /**
+   * X-STEPS-1: counts for a step stop, read only: no click, wait, ID, handle,
+   * URL or text leaves this function.
+   */
+  async stepFacts(page: Page): Promise<XStepFacts> {
+    const visible = page.locator(':visible');
+    const shown = (locator: Locator) => locator.and(visible).count();
+    const dialogs = page.getByRole('dialog').or(page.getByRole('alertdialog'));
+    const exists = async (testId: string) =>
+      (await page.getByTestId(testId).count()) > 0;
+    return {
+      menus: await shown(page.getByRole('menu')),
+      menuitems: await shown(page.getByRole('menuitem')),
+      deleteItems: await shown(
+        page.getByRole('menuitem', { name: DELETE_NAME, exact: true }),
+      ),
+      dialogs: await shown(dialogs),
+      deleteButtons: await shown(
+        page.getByRole('button', { name: DELETE_NAME, exact: true }),
+      ),
+      dialogDeleteButtons: await shown(
+        dialogs.getByRole('button', { name: DELETE_NAME, exact: true }),
+      ),
+      caret: await exists('caret'),
+      delete: await exists('delete'),
+      confirmationSheetConfirm: await exists('confirmationSheetConfirm'),
+      unretweetConfirm: await exists('unretweetConfirm'),
+    };
   },
   async confirmation(
     page: Page,

@@ -1107,6 +1107,74 @@ test.each(['rebuild-twice', 'rebuild-remount'] as const)(
     }
   },
 );
+// X-STEPS-1 (run 253680c6): real X renders the menu and the confirm dialog
+// after the click before them; the fake renders them on an 800 ms timer.
+test.each([false, true])(
+  'X-STEPS-1 a menu and confirm dialog rendered 800 ms after their click delete and undo, new markup %s',
+  async (newMarkup) => {
+    const h = await harness(['1001', '1004', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(newMarkup);
+    fake.setLanguage(newMarkup);
+    fake.variants.set('1001', 'late-steps');
+    fake.variants.set('1004', 'late-steps');
+    try {
+      expect(await h.launch()).toMatchObject({
+        completed: 2,
+        endReason: 'done',
+      });
+      expect(
+        fake.requests
+          .filter((r) => r.method === 'POST' && r.path.includes('/graphql/'))
+          .map((r) => r.path.split('/').at(-1)),
+      ).toEqual(['DeleteTweet', 'DeleteRetweet']);
+      expect(h.notices.join('')).not.toContain('Step detail:');
+    } finally {
+      await h.close();
+    }
+  },
+);
+test('X-STEPS-1 German new markup: a confirm dialog that never renders stops count at stage confirm and sends no DeleteTweet', async () => {
+  const h = await harness(['1001', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1001', 'no-dialog');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'count',
+    });
+    expect(
+      fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      ),
+    ).toHaveLength(0);
+    expect(fake.gone.size).toBe(0);
+    const attempts = (await h.store.browserJournal()).attempts;
+    expect(attempts.map((a) => a.state)).toEqual(['sending', 'ambiguous']);
+    expect(attempts.at(-1)).toMatchObject({ code: 'PLATFORM_CHECK' });
+    expect(h.notices).toContain('Stop detail: count\n');
+    const line = h.notices.find((text) => text.startsWith('Step detail:'));
+    expect(line).toMatch(
+      /^Step detail: stage=confirm ms=\d+ menus=0 menuitems=0 deleteItems=0 dialogs=0 deleteButtons=0 dialogDeleteButtons=0 caret=false delete=false confirmationSheetConfirm=false unretweetConfirm=false\n$/,
+    );
+    const runId = (await h.store.browserJournal()).runs.at(-1)!.runId;
+    const report = (await h.structureReport(runId)) as unknown as {
+      step: { stage: string; ms: number };
+    };
+    expect(report.step).toMatchObject({ stage: 'confirm' });
+    // The 5 s step bound passed before the stop.
+    expect(report.step.ms).toBeGreaterThanOrEqual(5000);
+    expect(JSON.stringify(report.step)).not.toMatch(
+      new RegExp(`1001|${FIXTURE.account.handle}|127\\.0\\.0\\.1`),
+    );
+  } finally {
+    await h.close();
+  }
+});
 
 test('D7 A focal-count stop does not set a warning gate and a same-day corrected plan can start', async () => {
   const h = await harness(['1004']);

@@ -33,7 +33,12 @@ export type Variant =
   | 'repost-id-source'
   // X-SETTLE-1: the thread is still being rebuilt for about 1 s.
   | 'rebuild-twice'
-  | 'rebuild-remount';
+  | 'rebuild-remount'
+  // X-STEPS-1: the menu and the confirm dialog are rendered about 800 ms
+  // after the click before them, as real X renders them; or the dialog never
+  // appears after the menu click.
+  | 'late-steps'
+  | 'no-dialog';
 export async function fakeX(port = TEST_PORTS.x) {
   const variants = new Map<string, Variant>();
   const scripts = new Map<string, string>();
@@ -270,6 +275,15 @@ export async function fakeX(port = TEST_PORTS.x) {
     document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>menu.hidden=false;
     document.getElementById('delete').onclick=${repost ? 'send' : '()=>{menu.hidden=true;dialog.hidden=false;}'};
     document.getElementById('confirm').onclick=send;
+    ${
+      // X-STEPS-1: handlers first, then the menu and dialog leave the page
+      // until their timer adds them back.
+      variant === 'late-steps'
+        ? `${repost ? '' : "document.getElementById('delete').onclick=()=>{menu.hidden=true;setTimeout(()=>{document.body.appendChild(dialog);dialog.hidden=false;},800);};"}document.getElementById('${repost ? 'repost' : 'more'}').onclick=()=>setTimeout(()=>{document.body.appendChild(menu);menu.hidden=false;},800);menu.remove();dialog.remove();`
+        : variant === 'no-dialog'
+          ? "document.getElementById('delete').onclick=()=>{menu.hidden=true;};dialog.remove();"
+          : ''
+    }
     ${variant === 'external' ? `const decoy=document.createElement('img');decoy.src='${TEST_ORIGINS.foreign}/decoy';document.body.appendChild(decoy);fetch('${TEST_ORIGINS.foreign}/generated/CreateCheckoutSession',{method:'POST',mode:'no-cors'}).catch(()=>{});` : ''}
     ${variant === 'mutation' ? "fetch('/i/api/graphql/generated/FavoriteTweet',{method:'POST'}).catch(()=>{});" : ''}
     ${variant === 'side-429' ? "fetch('/i/api/generated-limit').catch(()=>{});" : ''}

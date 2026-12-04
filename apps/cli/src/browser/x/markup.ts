@@ -144,6 +144,22 @@ export function focalDiagnosticLine(diagnostic: {
 }): string {
   return `Focal detail: reads=${diagnostic.reads} ms=${diagnostic.ms} articles=${diagnostic.articles} tweetArticles=${diagnostic.tweetArticles} newMatches=${diagnostic.newMatches} newIdLinks=${diagnostic.newIdLinks} nested=${diagnostic.nested} changed=${diagnostic.changed}\n`;
 }
+/**
+ * X-STEPS-1: how long deleteMenu(), confirm(), repost() and undoRepost() wait
+ * for a candidate of their step after the click before them, as more() does.
+ */
+export const X_STEP_WAIT_MS = 5000;
+export type XStepDiagnostic = NonNullable<CliError['stepDiagnostic']>;
+export type XStepFacts = NonNullable<XStepDiagnostic['facts']>;
+/** X-STEPS-1: one content-free line for a step stop inside delete(). */
+export function stepDiagnosticLine(diagnostic: XStepDiagnostic): string {
+  const facts = diagnostic.facts;
+  return `Step detail: stage=${diagnostic.stage} ms=${diagnostic.ms} ${
+    facts
+      ? `menus=${facts.menus} menuitems=${facts.menuitems} deleteItems=${facts.deleteItems} dialogs=${facts.dialogs} deleteButtons=${facts.deleteButtons} dialogDeleteButtons=${facts.dialogDeleteButtons} caret=${facts.caret} delete=${facts.delete} confirmationSheetConfirm=${facts.confirmationSheetConfirm} unretweetConfirm=${facts.unretweetConfirm}`
+      : 'facts=unread'
+  }\n`;
+}
 /** REV2: the settle wait between the two reads of a new-markup gone page. */
 export const GONE_SETTLE_MS = 1500;
 /** The page URL still points at /<name>/status/<id> or /i/web/status/<id>. */

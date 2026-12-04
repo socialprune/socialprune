@@ -17,6 +17,8 @@ function focalWith(buttons: string[], testid = 0) {
     getByTestId: () => ({
       count: () => Promise.resolve(testid),
       isVisible: () => Promise.resolve(true),
+      // X-STEPS-1: the wait for the step's candidate control.
+      or: () => ({ first: () => ({ waitFor: () => Promise.resolve() }) }),
     }),
     getByRole: (role: string, options: { name: RegExp; pressed?: boolean }) => {
       roleQueries.push([role, options.name, options.pressed]);
@@ -45,17 +47,19 @@ const pageWith = (tweetArticles: number) =>
     locator: () => ({ count: () => Promise.resolve(tweetArticles) }),
   }) as unknown as Page;
 const page = pageWith(0);
+// X-STEPS-1: the candidate the step waits for comes first in every case.
+const WAIT = ['button', REPOST_CONTROL, undefined];
 test('X-UMBAU-1 REV3c on the former markup repost() keeps the 25d7c56 rule without aria-pressed', async () => {
   // Former accessible-only markup: a tweet article, a button named Repostet
   // without aria-pressed and without testid.
   const { roleQueries } = focalWith(['Mehr', 'Repostet:none']);
   await expect(xSelectors.repost(pageWith(1), '1004')).resolves.toBeDefined();
-  expect(roleQueries).toEqual([['button', REPOST_CONTROL, undefined]]);
+  expect(roleQueries).toEqual([WAIT, ['button', REPOST_CONTROL, undefined]]);
 });
 test('X-UMBAU-1 REV2b repost() finds the single measured repost control by its label', async () => {
   const { roleQueries } = focalWith(['More', '12 reposts. Repost', 'Like']);
   await expect(xSelectors.repost(page, '1001')).resolves.toBeDefined();
-  expect(roleQueries).toEqual([['button', REPOST_CONTROL, true]]);
+  expect(roleQueries).toEqual([WAIT, ['button', REPOST_CONTROL, true]]);
 });
 test('X-UMBAU-1 REV3 repost() refuses a repost control that is not pressed', async () => {
   focalWith(['More', '12 Reposts. Reposten:false']);
@@ -80,5 +84,5 @@ test.each([
 test('X-UMBAU-1 REV2b the former unretweet testid still decides', async () => {
   const { roleQueries } = focalWith(['12 reposts. Repost', 'Reposted'], 1);
   await expect(xSelectors.repost(page, '1001')).resolves.toBeDefined();
-  expect(roleQueries).toEqual([]);
+  expect(roleQueries).toEqual([WAIT]);
 });

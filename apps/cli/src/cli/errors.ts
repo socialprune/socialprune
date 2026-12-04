@@ -773,6 +773,34 @@ export class CliError extends Error {
     nested: number;
     changed: boolean;
   };
+  /**
+   * X-STEPS-1: counts only, on a count or hidden stop inside an X deletion
+   * step: the stage, the ms since the click before it (since the step began
+   * when no click came before) and the page's control counts, when readable.
+   */
+  stepDiagnostic?: {
+    stage:
+      | 'state'
+      | 'more'
+      | 'menu'
+      | 'confirm'
+      | 'undo'
+      | 'repost'
+      | 'final-recheck';
+    ms: number;
+    facts?: {
+      menus: number;
+      menuitems: number;
+      deleteItems: number;
+      dialogs: number;
+      deleteButtons: number;
+      dialogDeleteButtons: number;
+      caret: boolean;
+      delete: boolean;
+      confirmationSheetConfirm: boolean;
+      unretweetConfirm: boolean;
+    };
+  };
 
   constructor(
     code: CliErrorCode,

@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext, Locator, Page } from 'playwright-core';
 import { CliError } from '../../cli/errors.ts';
 import type { BrowserRequest } from '../../workspace/browser-journal.ts';
 import { xSelectors } from './selectors.ts';
@@ -94,6 +94,11 @@ export async function pageDriver(options: {
    * production 1.5 s (FOCAL_SETTLE_MS), the fake suites a short one.
    */
   focalSettleMs?: number;
+  /**
+   * X-STEPS-1: how long the menu, confirm, repost and undo steps wait for
+   * their control after the click before them; production X_STEP_WAIT_MS.
+   */
+  stepWaitMs?: number;
   /**
    * X-MINIMIZED-1: the run window's state, read only (CDP
    * Browser.getWindowForTarget); tests inject it. Nothing here restores,
@@ -447,40 +452,73 @@ export async function pageDriver(options: {
     async delete(id, action) {
       guard();
       const current = await page();
-      if (
-        (await xSelectors.state(
-          current,
-          id,
-          Math.min(20_000, options.responseTimeoutMs),
-          action === 'undo-repost' ? 'repost' : 'post',
-          options.focalSettleMs,
-        )) !== 'present'
-      )
-        throw new CliError('PLATFORM_CHECK');
-      // REV3: an undo names the original post in source_tweet_id; on the
-      // measured repost page that is the focal article's single original ID.
-      const target =
-        action === 'undo-repost'
-          ? await xSelectors.repostTarget(current, id)
-          : id;
-      if (action === 'delete-post') {
-        await (await xSelectors.more(current, id)).click();
-        guard();
-        await (await xSelectors.deleteMenu(current)).click();
-      } else await (await xSelectors.repost(current, id)).click();
-      const final =
-        action === 'delete-post'
-          ? await xSelectors.confirm(current)
-          : await xSelectors.undoRepost(current);
-      // X-MINIMIZED-1 REV1: never press the final control in a minimized
-      // window. The wait comes before the answer waiter is armed, so the
-      // waiter, the guard and the rate-window check run after it; after a
-      // wait the final control must still be the single visible one.
-      if (
-        (await waitWhileMinimized(current)) > 0 &&
-        ((await final.count()) !== 1 || !(await final.isVisible()))
-      )
-        throw new CliError('PLATFORM_CHECK', undefined, undefined, 'count');
+      // X-STEPS-1: the step and the time of the click before it, for a
+      // content-free diagnostic on a count or hidden stop below.
+      let stage: NonNullable<CliError['stepDiagnostic']>['stage'] = 'state';
+      let since = Date.now();
+      const step = options.stepWaitMs;
+      const clicked = () => {
+        since = Date.now();
+      };
+      let target: string, final: Locator;
+      try {
+        if (
+          (await xSelectors.state(
+            current,
+            id,
+            Math.min(20_000, options.responseTimeoutMs),
+            action === 'undo-repost' ? 'repost' : 'post',
+            options.focalSettleMs,
+          )) !== 'present'
+        )
+          throw new CliError('PLATFORM_CHECK');
+        // REV3: an undo names the original post in source_tweet_id; on the
+        // measured repost page that is the focal article's single original ID.
+        target =
+          action === 'undo-repost'
+            ? await xSelectors.repostTarget(current, id)
+            : id;
+        if (action === 'delete-post') {
+          stage = 'more';
+          await (await xSelectors.more(current, id)).click();
+          clicked();
+          guard();
+          stage = 'menu';
+          await (await xSelectors.deleteMenu(current, step)).click();
+          clicked();
+          stage = 'confirm';
+          final = await xSelectors.confirm(current, step);
+        } else {
+          stage = 'repost';
+          await (await xSelectors.repost(current, id, step)).click();
+          clicked();
+          stage = 'undo';
+          final = await xSelectors.undoRepost(current, step);
+        }
+        // X-MINIMIZED-1 REV1: never press the final control in a minimized
+        // window. The wait comes before the answer waiter is armed, so the
+        // waiter, the guard and the rate-window check run after it; after a
+        // wait the final control must still be the single visible one.
+        stage = 'final-recheck';
+        if (
+          (await waitWhileMinimized(current)) > 0 &&
+          ((await final.count()) !== 1 || !(await final.isVisible()))
+        )
+          throw new CliError('PLATFORM_CHECK', undefined, undefined, 'count');
+      } catch (error) {
+        if (
+          error instanceof CliError &&
+          error.code === 'PLATFORM_CHECK' &&
+          (error.reason === 'count' || error.reason === 'hidden')
+        ) {
+          const ms = Math.max(0, Math.round(Date.now() - since));
+          const facts = await xSelectors
+            .stepFacts(current)
+            .catch(() => undefined);
+          error.stepDiagnostic = { stage, ms, ...(facts ? { facts } : {}) };
+        }
+        throw error;
+      }
       const operation =
         action === 'delete-post' ? 'DeleteTweet' : 'DeleteRetweet';
       const response = current

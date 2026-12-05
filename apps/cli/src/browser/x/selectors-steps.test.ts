@@ -33,6 +33,22 @@ function model(now: Control[], late: Control[] = []) {
       or: (other: { match: Match }) =>
         locator((control) => match(control) || other.match(control)),
       first: () => locator(match),
+      // X-REPOST-1: one candidate, its aria-pressed and no nested control.
+      nth: (index: number) => {
+        const control = present.filter(match)[index];
+        return {
+          count: () => Promise.resolve(control ? 1 : 0),
+          isVisible: () => Promise.resolve(Boolean(control)),
+          getAttribute: () =>
+            Promise.resolve(
+              control?.pressed === undefined ? null : String(control.pressed),
+            ),
+          getByRole: () => ({
+            and: () => ({ count: () => Promise.resolve(0) }),
+          }),
+          locator: () => ({}),
+        };
+      },
       waitFor: ({ timeout }: { timeout: number }) => {
         waits.push(timeout);
         if (pending) {

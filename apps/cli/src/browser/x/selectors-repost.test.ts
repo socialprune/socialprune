@@ -30,9 +30,31 @@ function focalWith(buttons: string[], testid = 0) {
           (options.pressed === undefined || pressed !== 'false')
         );
       });
+      // X-REPOST-1: each candidate reads its aria-pressed (missing means
+      // pressed "true", ":none" means absent) and wraps nothing.
+      const element = (button: string) => {
+        const pressed = button.split(':')[1];
+        return {
+          count: () => Promise.resolve(1),
+          isVisible: () => Promise.resolve(true),
+          getAttribute: () =>
+            Promise.resolve(
+              pressed === undefined
+                ? 'true'
+                : pressed === 'none'
+                  ? null
+                  : pressed,
+            ),
+          getByRole: () => ({
+            and: () => ({ count: () => Promise.resolve(0) }),
+          }),
+          locator: () => ({}),
+        };
+      };
       return {
         count: () => Promise.resolve(matched.length),
         isVisible: () => Promise.resolve(matched.length > 0),
+        nth: (index: number) => element(matched[index]!),
       };
     },
   } as unknown as Locator;
@@ -59,7 +81,8 @@ test('X-UMBAU-1 REV3c on the former markup repost() keeps the 25d7c56 rule witho
 test('X-UMBAU-1 REV2b repost() finds the single measured repost control by its label', async () => {
   const { roleQueries } = focalWith(['More', '12 reposts. Repost', 'Like']);
   await expect(xSelectors.repost(page, '1001')).resolves.toBeDefined();
-  expect(roleQueries).toEqual([WAIT, ['button', REPOST_CONTROL, true]]);
+  // X-REPOST-1: candidates by name, then aria-pressed read per candidate.
+  expect(roleQueries).toEqual([WAIT, ['button', REPOST_CONTROL, undefined]]);
 });
 test('X-UMBAU-1 REV3 repost() refuses a repost control that is not pressed', async () => {
   focalWith(['More', '12 Reposts. Reposten:false']);

@@ -54,9 +54,7 @@ export type Variant =
   | 'api-unretweet'
   // X-NAV-1: after the click the page moves to another status (the parent
   // conversation) before X's answer arrives; the answer names the post.
-  | 'nav-after'
-  // X-REPOST-1: the repost button sits inside a role=button wrapper.
-  | 'wrapped-repost';
+  | 'nav-after';
 export async function fakeX(port = TEST_PORTS.x) {
   // X-API-1: the same server under a second host name, as api.x.com.
   const apiOrigin = `http://localhost:${port}`;
@@ -308,15 +306,9 @@ export async function fakeX(port = TEST_PORTS.x) {
     const name = names();
     const repost = FIXTURE.rows.find((row) => row.id === id)?.kind === 'repost';
     const repostOff = german ? 'Reposten' : 'Repost';
-    const repostButton = `<button aria-label="12 ${german ? 'Reposts' : 'reposts'}. ${undone.has(id) ? repostOff : name.repost}" aria-pressed="${undone.has(id) ? 'false' : 'true'}" id="repost"><span>12</span></button>`;
     const buttons = newMarkup
       ? repost
-        ? // X-REPOST-1 (X-READ-8): the engagement row wraps the pressable
-          // button in a role=button element without a label or aria-pressed,
-          // whose name comes from the button; the post carries a video.
-          variant === 'wrapped-repost'
-          ? `<video playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></video><div role="button" tabindex="0" data-engagement-action="repost" data-press-control="">${repostButton}</div>`
-          : repostButton
+        ? `<button aria-label="12 ${german ? 'Reposts' : 'reposts'}. ${undone.has(id) ? repostOff : name.repost}" aria-pressed="${undone.has(id) ? 'false' : 'true'}" id="repost"><span>12</span></button>`
         : `<button aria-label="${name.more}" id="more"><svg></svg></button><button aria-label="3 ${german ? 'Reposts' : 'reposts'}. ${repostOff}" aria-pressed="false"><span>3</span></button>`
       : repost
         ? undone.has(id)

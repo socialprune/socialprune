@@ -1383,49 +1383,6 @@ test.each([false, true])(
     }
   },
 );
-// X-REPOST-1 (run 6c0edf6e): the repost button inside a role=button wrapper
-// was counted twice and the undo stopped focal-count before any click.
-test.each([false, true])(
-  'X-REPOST-1 a repost whose button sits in a wrapper with a video is undone after the automatic check and the run goes on, German %s',
-  async (german) => {
-    const h = await harness(['1001', '1004', '1005']);
-    h.virtualWaits();
-    h.setOrder(generatedOrder);
-    fake.setNewMarkup(true);
-    fake.setLanguage(german);
-    fake.variants.set('1004', 'wrapped-repost');
-    try {
-      expect(await h.launch()).toMatchObject({
-        completed: 2,
-        endReason: 'done',
-      });
-      // The fake settles an undo as gone at the repost's own ID.
-      expect(fake.gone.has('1004')).toBe(true);
-      expect(
-        fake.requests
-          .filter((r) => r.method === 'POST' && r.path.includes('/graphql/'))
-          .map((r) => r.path.split('/').at(-1)),
-      ).toEqual(['DeleteTweet', 'DeleteRetweet']);
-      const journal = await h.store.browserJournal();
-      expect(journal.attempts.map((a) => a.state)).toEqual([
-        'sending',
-        'deleted',
-        'sending',
-        'deleted',
-      ]);
-      const run = journal.runs.at(-1)! as unknown as {
-        canaryChecks: { action: string; result: string }[];
-      };
-      expect(run.canaryChecks.map((c) => [c.action, c.result])).toEqual([
-        ['delete-post', 'passed'],
-        ['undo-repost', 'passed'],
-      ]);
-      expect(h.notices.join('')).not.toContain('focal-count');
-    } finally {
-      await h.close();
-    }
-  },
-);
 // X-NAV-1 (run 39ec314c): X moved the page after the click and answered
 // with the deleted post; the attempt went ambiguous RESPONSE_UNKNOWN.
 test.each([false, true])(

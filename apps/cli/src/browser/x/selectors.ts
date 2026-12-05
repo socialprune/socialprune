@@ -14,7 +14,6 @@ import {
   REPOST_CONTROL,
   repostFrom,
   repostOriginal,
-  singleRepostControl,
   settleFocal,
   statusUrlBound,
   X_STEP_WAIT_MS,
@@ -308,39 +307,11 @@ export const xSelectors = {
     if (!statusUrlBound(page.url(), id))
       throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
     const post = await one(this.repostFocalLocator(page), 'focal-count');
-    await one(await this.repostControl(post, 'focal-count'), 'focal-count');
+    await one(
+      post.getByRole('button', { name: REPOST_CONTROL }),
+      'focal-count',
+    );
     return post;
-  },
-  /**
-   * X-REPOST-1: the focal post's single repost control on new markup. The
-   * candidates are the buttons whose name matches REPOST_CONTROL; a wrapper
-   * whose name comes from the button inside it counts once
-   * (singleRepostControl). Anything else stops with the given reason.
-   */
-  async repostControl(
-    post: Locator,
-    reason: 'focal-count' | 'count',
-  ): Promise<Locator> {
-    const candidates = post.getByRole('button', { name: REPOST_CONTROL });
-    const count = await candidates.count();
-    if (count < 1 || count > 10)
-      throw new CliError('PLATFORM_CHECK', undefined, undefined, reason);
-    const facts: { pressed: string | null; wrapsPressed: boolean }[] = [];
-    for (let index = 0; index < count; index++) {
-      const candidate = candidates.nth(index);
-      facts.push({
-        pressed: await candidate.getAttribute('aria-pressed'),
-        wrapsPressed:
-          (await candidate
-            .getByRole('button', { name: REPOST_CONTROL })
-            .and(candidate.locator('[aria-pressed]'))
-            .count()) > 0,
-      });
-    }
-    const index = singleRepostControl(facts);
-    if (index === null)
-      throw new CliError('PLATFORM_CHECK', undefined, undefined, reason);
-    return candidates.nth(index);
   },
   /**
    * REV3: the ID an undo must name in source_tweet_id. Former markup and a
@@ -441,27 +412,13 @@ export const xSelectors = {
     const labelled = post.locator(
       'button[aria-label], [role="button"][aria-label]',
     );
-    const controls: {
-      label: string;
-      pressed: string | null;
-      wrapsPressed: boolean;
-    }[] = [];
+    const controls: { label: string; pressed: string | null }[] = [];
     const count = Math.min(await labelled.count(), 40);
     for (let index = 0; index < count; index++) {
       const control = labelled.nth(index);
-      const label = (await control.getAttribute('aria-label')) ?? '';
-      const pressed = await control.getAttribute('aria-pressed');
       controls.push({
-        label,
-        pressed,
-        // X-REPOST-1: read only for a repost-labelled wrapper.
-        wrapsPressed:
-          pressed === null &&
-          REPOST_CONTROL.test(label) &&
-          (await control
-            .getByRole('button', { name: REPOST_CONTROL })
-            .and(control.locator('[aria-pressed]'))
-            .count()) > 0,
+        label: (await control.getAttribute('aria-label')) ?? '',
+        pressed: await control.getAttribute('aria-pressed'),
       });
     }
     return repostFrom({
@@ -525,12 +482,9 @@ export const xSelectors = {
     // no aria-pressed.
     if (await page.locator('article[data-testid="tweet"]').count())
       return one(post.getByRole('button', { name: REPOST_CONTROL }));
-    // X-REPOST-1: the single control after nesting collapses, and it must be
-    // pressed; a wrapper or anything else still stops (count).
-    const control = await this.repostControl(post, 'count');
-    if ((await control.getAttribute('aria-pressed')) !== 'true')
-      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'count');
-    return one(control);
+    return one(
+      post.getByRole('button', { name: REPOST_CONTROL, pressed: true }),
+    );
   },
   async undoRepost(page: Page, timeoutMs = X_STEP_WAIT_MS) {
     await this.check(page);

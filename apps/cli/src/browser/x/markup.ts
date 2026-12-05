@@ -297,12 +297,7 @@ export function repostFrom(facts: {
   unretweet: number;
   retweet: number;
   /** REV2: each labelled control with its aria-pressed value, or null. */
-  controls: readonly {
-    label: string;
-    pressed: string | null;
-    /** X-REPOST-1: it holds a pressable repost control inside. */
-    wrapsPressed?: boolean;
-  }[];
+  controls: readonly { label: string; pressed: string | null }[];
 }): 'on' | 'off' | 'unknown' {
   if (facts.unretweet || facts.retweet)
     return facts.unretweet === 1 && facts.retweet === 0
@@ -316,41 +311,12 @@ export function repostFrom(facts: {
   const repost = facts.controls.filter(({ label }) =>
     REPOST_CONTROL.test(label),
   );
-  // X-REPOST-1: a wrapper around the pressable control counts once.
-  const index = singleRepostControl(
-    repost.map((control) => ({
-      pressed: control.pressed,
-      wrapsPressed: control.wrapsPressed ?? false,
-    })),
-  );
-  if (index === null) return 'unknown';
-  return repost[index]!.pressed === 'true'
+  if (repost.length !== 1) return 'unknown';
+  return repost[0]!.pressed === 'true'
     ? 'on'
-    : repost[index]!.pressed === 'false'
+    : repost[0]!.pressed === 'false'
       ? 'off'
       : 'unknown';
-}
-/**
- * X-REPOST-1 (run 6c0edf6e, X-READ-8): on a repost's page the engagement row
- * wraps the pressable repost button in a role=button element without
- * aria-pressed, whose accessible name comes from that button, so both match
- * REPOST_CONTROL. The single repost control is the one candidate carrying
- * aria-pressed; every other candidate must wrap a pressable repost control.
- * No pressable candidate, several, or a candidate that wraps none: null.
- */
-export function singleRepostControl(
-  candidates: readonly { pressed: string | null; wrapsPressed: boolean }[],
-): number | null {
-  const pressable = candidates.flatMap((candidate, index) =>
-    candidate.pressed !== null ? [index] : [],
-  );
-  if (pressable.length !== 1) return null;
-  const [chosen] = pressable;
-  return candidates.every(
-    (candidate, index) => index === chosen || candidate.wrapsPressed,
-  )
-    ? chosen!
-    : null;
 }
 /** REV2b: a label that names the repost control (word match, any count). */
 export const REPOST_CONTROL =

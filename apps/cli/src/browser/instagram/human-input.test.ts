@@ -31,8 +31,56 @@ test('HUMAN-1 targets lie in the inner 60 percent of the box on both axes', () =
     expect(point.y).toBeLessThanOrEqual(box.y + 0.8 * box.height);
   }
   expect(new Set(points.map((point) => point.x.toFixed(3))).size).toBe(500);
-  expect(targetPoint(box, () => 0)).toEqual({ x: 140, y: 58 });
-  expect(targetPoint(box, () => 1)).toEqual({ x: 260, y: 82 });
+  // X-LAND-1: 1 px inside the inner range on each side.
+  expect(targetPoint(box, () => 0)).toEqual({ x: 141, y: 59 });
+  expect(targetPoint(box, () => 1)).toEqual({ x: 259, y: 81 });
+});
+test('X-LAND-1 HUMAN-1 an edge press stays inside 0.19..0.81 after half a pixel of rounding at mouseup', async () => {
+  // PR #133 suites, 2026-12-04: fy 35/43 = 0.8140 on a 43 px control.
+  const control = { x: 100, y: 200, width: 120, height: 43 };
+  for (const value of [0, 1 - 2 ** -40]) {
+    const moves: { x: number; y: number }[] = [];
+    const page = {
+      mouse: {
+        move: (x: number, y: number) => {
+          moves.push({ x, y });
+          return Promise.resolve();
+        },
+        down: () => Promise.resolve(),
+        up: () => Promise.resolve(),
+      },
+    } as unknown as Page;
+    const input = new HumanInput(
+      () => value,
+      () => Promise.resolve(),
+      () => Promise.resolve(),
+    );
+    const locator = {
+      boundingBox: () => Promise.resolve(control),
+      hover: vi.fn(() => Promise.resolve()),
+    } as unknown as Locator;
+    expect(await input.click(page, locator, vi.fn())).toBe(true);
+    const at = moves.at(-1)!;
+    for (const [offset, size] of [
+      [at.x - control.x, control.width],
+      [at.y - control.y, control.height],
+    ] as const) {
+      // At least 1 px inside 0.2..0.8, so +-0.5 px stays within 0.19..0.81.
+      expect(offset).toBeGreaterThanOrEqual(0.2 * size + 1 - 1e-9);
+      expect(offset).toBeLessThanOrEqual(0.8 * size - 1 + 1e-9);
+      expect((offset + (value < 0.5 ? -0.5 : 0.5)) / size).toBeGreaterThan(
+        0.19,
+      );
+      expect((offset + (value < 0.5 ? -0.5 : 0.5)) / size).toBeLessThan(0.81);
+    }
+  }
+});
+test('X-LAND-1 HUMAN-1 a control too small for the margin is aimed at its centre', () => {
+  // 0.6 * 3 px = 1.8 px of inner range, less than the 2 px of margins.
+  expect(targetPoint({ x: 10, y: 20, width: 3, height: 3 }, () => 0)).toEqual({
+    x: 11.5,
+    y: 21.5,
+  });
 });
 test('HUMAN-1 Fitts timing grows with distance and stays within 150 to 1,500 ms', () => {
   expect(fittsMs(0, 40)).toBe(150);
@@ -215,10 +263,13 @@ test.each([
     const at = moves.at(-1)!;
     const fx = (at.x - moved.x) / moved.width,
       fy = (at.y - moved.y) / moved.height;
-    // The e2e bound is 0.19..0.81; the inner range is 0.2..0.8 up to float error.
+    // The e2e bound is 0.19..0.81; the inner range is 0.2..0.8, drawn 1 px in
+    // (X-LAND-1), up to float error.
+    const edge = (size: number) =>
+      value < 0.5 ? (0.2 * size + 1) / size : (0.8 * size - 1) / size;
     expect({ fx, fy }).toEqual({
-      fx: expect.closeTo(value < 0.5 ? 0.2 : 0.8, 9) as number,
-      fy: expect.closeTo(value < 0.5 ? 0.2 : 0.8, 9) as number,
+      fx: expect.closeTo(edge(moved.width), 9) as number,
+      fy: expect.closeTo(edge(moved.height), 9) as number,
     });
     expect(input.totals).toMatchObject({ clicks: 1, fallbacks: 0 });
   },

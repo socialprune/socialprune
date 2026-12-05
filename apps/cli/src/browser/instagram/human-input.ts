@@ -44,11 +44,27 @@ export type Random = () => number;
 export const HUMAN_STEP_EXTRA_MS = 30 * (1500 + 1500 + 180 + 1000);
 const between = (random: Random, low: number, high: number) =>
   low + random() * (high - low);
-/** A point inside the inner 60 percent of the box on both axes. */
+/**
+ * X-LAND-1 HUMAN-1 (PR #133 suites, 2026-12-04: fy 35/43 against the 0.81
+ * bound): the page measures the press at mouseup, after the hold, with
+ * whole-pixel event coordinates, so a point drawn on the inner edge could
+ * read up to about half a pixel further out. Draw and accept 1 px inside.
+ */
+export const PRESS_MARGIN_PX = 1;
+/** One axis of the inner 60 percent, shrunk by the press margin. */
+function innerRange(start: number, size: number): [number, number] {
+  const low = start + size * 0.2 + PRESS_MARGIN_PX,
+    high = start + size * 0.8 - PRESS_MARGIN_PX;
+  // A control too small for the margin: its centre.
+  return low <= high ? [low, high] : [start + size / 2, start + size / 2];
+}
+/** A point inside the inner 60 percent of the box on both axes, 1 px in. */
 export function targetPoint(box: Box, random: Random): Point {
+  const [xLow, xHigh] = innerRange(box.x, box.width),
+    [yLow, yHigh] = innerRange(box.y, box.height);
   return {
-    x: box.x + box.width * between(random, 0.2, 0.8),
-    y: box.y + box.height * between(random, 0.2, 0.8),
+    x: between(random, xLow, xHigh),
+    y: between(random, yLow, yHigh),
   };
 }
 /** Fitts's law, 0.55 s + 0.13 s * log2(2 * distance / width), 150 to 1500 ms. */
@@ -240,17 +256,17 @@ export class HumanInput {
  * moved or resized while the pointer travelled was pressed at fy 0.817.
  */
 export function insideInner(box: Box, point: Point): boolean {
-  // A drawn edge point comes back as 0.19999999999999987; allow float error.
-  const fx = (point.x - box.x) / box.width,
-    fy = (point.y - box.y) / box.height,
+  if (!(box.width > 0 && box.height > 0)) return false;
+  // X-LAND-1: the same 1 px margin targetPoint draws with; a drawn edge point
+  // comes back with float error, so allow that much.
+  const [xLow, xHigh] = innerRange(box.x, box.width),
+    [yLow, yHigh] = innerRange(box.y, box.height),
     e = 1e-9;
   return (
-    box.width > 0 &&
-    box.height > 0 &&
-    fx >= 0.2 - e &&
-    fx <= 0.8 + e &&
-    fy >= 0.2 - e &&
-    fy <= 0.8 + e
+    point.x >= xLow - e &&
+    point.x <= xHigh + e &&
+    point.y >= yLow - e &&
+    point.y <= yHigh + e
   );
 }
 /**

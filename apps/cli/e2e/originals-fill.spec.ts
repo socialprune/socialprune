@@ -881,7 +881,7 @@ for (const variant of [
             ? '<button data-testid="loginButton">Generated login</button>'
             : '';
         response.end(
-          `${slow ? delayedStopSwitcherMarkup(nav) : account}${marker}${flowMarkup(id, mismatch)}<script>${variant === 'order-window-media-side-429' ? `fetch('http://127.0.0.1:${TEST_PORTS.reviewMedia}/generated-media');` : variant.endsWith('side-429') ? "fetch('/i/api/graphql/generated/SideOperation');" : variant === 'order-window-late-429' ? "setTimeout(()=>fetch('/i/api/graphql/generated/SideOperation'),500);" : ''}${variant === 'order-flow-unexpected' ? "fetch('/i/api/graphql/generated/FavoriteTweet',{method:'POST'});" : ''}fetch('/i/api/graphql/generated/TweetDetail?variables='+encodeURIComponent(JSON.stringify({focalTweetId:'${id}'})))</script>`,
+          `${slow ? delayedStopSwitcherMarkup(nav) : account}${marker}${flowMarkup(id, mismatch)}<script>${variant === 'order-window-media-side-429' ? `fetch('http://127.0.0.1:${TEST_PORTS.reviewMedia}/generated-media');` : variant.endsWith('side-429') ? "fetch('/i/api/graphql/generated/SideOperation');" : variant === 'order-window-late-429' ? "setTimeout(()=>fetch('/i/api/graphql/generated/SideOperation'),500);" : ''}${variant === 'order-flow-unexpected' ? "fetch('/i/api/graphql/generated/FavoriteTweet',{method:'POST'});" : ''}fetch('${variant === 'order-window-api-host' ? `http://localhost:${TEST_PORTS.x}/graphql/generated/TweetDetail` : '/i/api/graphql/generated/TweetDetail'}?variables='+encodeURIComponent(JSON.stringify({focalTweetId:'${id}'})))</script>`,
         );
         return;
       }

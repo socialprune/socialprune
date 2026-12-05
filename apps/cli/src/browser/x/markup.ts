@@ -247,8 +247,9 @@ export function goneDecision(facts: {
  * REV3 (X-READ-2 fact 5): on a repost's own status page no article links the
  * repost ID; the reposted post sits in an inner article. The original ID is
  * the single distinct ID among that article's links that end exactly
- * /<name>/status/<id>, and it must differ from the repost ID. Anything else
- * is null, which stops the run.
+ * /<name>/status/<id>, and it must differ from the repost ID; with two or
+ * more such ids, the id of the single /<name>/status/<id>/analytics link
+ * among them (REV1 below). Anything else is null, which stops the run.
  */
 export function repostOriginal(
   hrefs: readonly (string | null)[],
@@ -262,9 +263,25 @@ export function repostOriginal(
       return match ? [match[1]!] : [];
     }),
   );
-  if (ids.size !== 1) return null;
-  const [id] = [...ids];
-  return id !== repostId ? id! : null;
+  if (ids.size === 1) {
+    const [id] = [...ids];
+    return id !== repostId ? id! : null;
+  }
+  // X-REPOST-1 REV1 (run 6c0edf6e, X-READ-10): a reposted video post links a
+  // second exact status (the account the video is credited to). The original
+  // is then the id of the single /<name>/status/<id>/analytics link, only
+  // when that id is one of the exact ids and not the repost id. Any other
+  // shape stays null; the request binding still checks the undo's target.
+  if (ids.size < 2) return null;
+  const analytics = hrefs.flatMap((href) => {
+    const match = /^\/[A-Za-z0-9_]{1,50}\/status\/(\d{1,40})\/analytics$/.exec(
+      href ?? '',
+    );
+    return match ? [match[1]!] : [];
+  });
+  if (analytics.length !== 1) return null;
+  const [id] = analytics;
+  return ids.has(id!) && id !== repostId ? id! : null;
 }
 
 /**

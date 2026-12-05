@@ -1383,6 +1383,51 @@ test.each([false, true])(
     }
   },
 );
+// X-REPOST-1 REV1 (run 6c0edf6e, X-READ-10): the reposted post's video is
+// credited to another account, so the focal article links two exact status
+// ids; the undo stopped focal-count before any click.
+test.each([false, true])(
+  'X-REPOST-1 REV1 a repost whose video is credited to another account is undone at its original after the automatic check, German %s',
+  async (german) => {
+    const h = await harness(['1001', '1004', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(true);
+    fake.setLanguage(german);
+    fake.variants.set('1004', 'video-credit');
+    try {
+      expect(await h.launch()).toMatchObject({
+        completed: 2,
+        endReason: 'done',
+      });
+      const posts = fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      );
+      // The undo names the original, never the credited account's post.
+      expect(posts.map((r) => [r.path.split('/').at(-1), r.target])).toEqual([
+        ['DeleteTweet', '1001'],
+        ['DeleteRetweet', '71004'],
+      ]);
+      const journal = await h.store.browserJournal();
+      expect(journal.attempts.map((a) => a.state)).toEqual([
+        'sending',
+        'deleted',
+        'sending',
+        'deleted',
+      ]);
+      const run = journal.runs.at(-1)! as unknown as {
+        canaryChecks: { action: string; result: string }[];
+      };
+      expect(run.canaryChecks.map((c) => [c.action, c.result])).toEqual([
+        ['delete-post', 'passed'],
+        ['undo-repost', 'passed'],
+      ]);
+      expect(h.notices.join('')).not.toContain('focal-count');
+    } finally {
+      await h.close();
+    }
+  },
+);
 // X-NAV-1 (run 39ec314c): X moved the page after the click and answered
 // with the deleted post; the attempt went ambiguous RESPONSE_UNKNOWN.
 test.each([false, true])(

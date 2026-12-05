@@ -54,7 +54,9 @@ export type Variant =
   | 'api-unretweet'
   // X-NAV-1: after the click the page moves to another status (the parent
   // conversation) before X's answer arrives; the answer names the post.
-  | 'nav-after';
+  | 'nav-after'
+  // X-REPOST-1 REV1: a repost page whose video is credited to another account.
+  | 'video-credit';
 export async function fakeX(port = TEST_PORTS.x) {
   // X-API-1: the same server under a second host name, as api.x.com.
   const apiOrigin = `http://localhost:${port}`;
@@ -340,7 +342,13 @@ export async function fakeX(port = TEST_PORTS.x) {
             ? 'deleteRetweetMutation'
             : 'deleteTweetMutation';
     const focal = repostPage
-      ? `<main><article><a href="/${handle}">${german ? 'Du hast repostet' : 'You reposted'}</a><article><a href="/generated_other">Generated other</a><a href="/generated_other/status/${original}">Dec 1</a><a href="/generated_other/status/${original}/analytics">Views</a><a href="/hashtag/generated">#generated</a><div>Generated original post</div><button aria-label="${name.more}"><svg></svg></button><div aria-label="${german ? 'Reposten' : 'Repost'}"></div>${buttons}</article></article></main>`
+      ? `<main><article><a href="/${handle}">${german ? 'Du hast repostet' : 'You reposted'}</a><article><a href="/generated_other">Generated other</a><a href="/generated_other/status/${original}">Dec 1</a><a href="/generated_other/status/${original}/analytics">Views</a>${
+          // X-REPOST-1 REV1 (X-READ-10): the post's video is credited to
+          // another account, whose own status it links.
+          variant === 'video-credit'
+            ? `<video playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></video><a href="/generated_credit/status/8${id}">${german ? 'Aus' : 'From'} Generated credit</a>`
+            : ''
+        }<a href="/hashtag/generated">#generated</a><div>Generated original post</div><button aria-label="${name.more}"><svg></svg></button><div aria-label="${german ? 'Reposten' : 'Repost'}"></div>${buttons}</article></article></main>`
       : newMarkup
         ? `<main>${variant === 'tombstone' ? `<div><span>${german ? 'Dieser Post wurde vom Autor gelöscht.' : 'This Post was deleted by the Post author.'}</span></div>` : ''}${
             // X-SETTLE-1: X rebuilding the thread for about 1 s: the reply

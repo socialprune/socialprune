@@ -1,4 +1,4 @@
-import { normalizeOperation } from './api.ts';
+import { graphqlOperationName, normalizeOperation } from './api.ts';
 
 interface XWindow {
   operation: string;
@@ -60,10 +60,10 @@ export class XResponseWindows {
     const path = new URL(url).pathname;
     // X-API-1: both path forms (/i/api/graphql/ on x.com, /graphql/ on
     // api.x.com); REST /1.1/ calls on either host are api-other.
+    // X-LAND-1: the shared reader, so /graphql/v2/<query>/<Operation> is
+    // named by its operation as well.
     const operation =
-      path.match(
-        /^(?:\/i\/api)?\/graphql\/[^/]+\/([A-Za-z0-9_]{1,64})(?:\/.*)?$/,
-      )?.[1] ??
+      graphqlOperationName(path) ??
       (/^(?:\/i\/api)?\/1\.1\//.test(path)
         ? 'api-other'
         : path.includes('/graphql/')

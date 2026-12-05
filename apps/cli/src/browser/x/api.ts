@@ -35,21 +35,44 @@ export function xApiCall(
     return null;
   }
   if (!origins.includes(parsed.origin)) return null;
-  // REV1: segments after the operation are read by the operation segment,
-  // never ignored.
-  const graphql =
-    /^(?:\/i\/api)?\/graphql\/[A-Za-z0-9_-]{1,64}\/([A-Za-z0-9_]{1,80})(?:\/.*)?$/.exec(
-      parsed.pathname,
-    );
-  if (graphql)
-    return {
-      kind: 'graphql',
-      name: graphql[1]!,
-      operation: normalizeOperation(graphql[1]!),
-    };
+  const name = graphqlOperationName(parsed.pathname);
+  if (name)
+    return { kind: 'graphql', name, operation: normalizeOperation(name) };
   const rest = /^(?:\/i\/api)?\/1\.1\/(.{1,200})$/.exec(parsed.pathname);
   if (rest) return { kind: 'rest', path: rest[1]! };
   return null;
+}
+
+/**
+ * The segments after /graphql/ (or /i/api/graphql/), without a leading
+ * version segment v<n> when a query ID and an operation still follow it
+ * (X-LAND-1: /graphql/v2/<query>/<Operation> read the query ID as the
+ * operation and passed unbound). null when the path is no GraphQL path.
+ */
+export function graphqlSegments(pathname: string): string[] | null {
+  const match = /^(?:\/i\/api)?\/graphql\/(.*)$/.exec(pathname);
+  if (!match) return null;
+  const segments = match[1]!.split('/');
+  if (segments.at(-1) === '') segments.pop();
+  if (segments.length >= 3 && /^v\d{1,3}$/.test(segments[0]!)) segments.shift();
+  return segments;
+}
+
+/**
+ * The GraphQL operation name: the segment after the query ID; REV1 reads a
+ * path with more segments by that operation segment, never ignores it.
+ * null when the query ID or the name has another shape.
+ */
+export function graphqlOperationName(pathname: string): string | null {
+  const segments = graphqlSegments(pathname);
+  if (
+    !segments ||
+    segments.length < 2 ||
+    !/^[A-Za-z0-9_-]{1,64}$/.test(segments[0]!) ||
+    !/^[A-Za-z0-9_]{1,80}$/.test(segments[1]!)
+  )
+    return null;
+  return segments[1]!;
 }
 
 const DENIED_OPERATIONS = new Set([
@@ -112,8 +135,15 @@ export function deletionLike(
   if (!origins.includes(parsed.origin)) return false;
   if (method === 'DELETE') return true;
   const call = xApiCall(url, origins);
+  // X-LAND-1: any GraphQL segment that reads as a deletion counts, so a
+  // version or extra segment can never hide one (fail closed).
+  const segments = graphqlSegments(parsed.pathname);
+  if (
+    segments?.some((segment) => deletionOperation(normalizeOperation(segment)))
+  )
+    return true;
   if (call?.kind === 'graphql') return deletionOperation(call.operation);
-  if (!call && /^(?:\/i\/api)?\/graphql\//.test(parsed.pathname)) return true;
+  if (!call && segments) return true;
   const path = parsed.pathname.toLowerCase();
   if (/\/statuses\/(?:destroy|unretweet)(?:\/|\.json|$)/.test(path))
     return true;

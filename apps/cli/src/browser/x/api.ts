@@ -20,7 +20,13 @@ export function normalizeOperation(name: string): string {
 }
 
 export type XApiCall =
-  | { kind: 'graphql'; name: string; operation: string }
+  | {
+      kind: 'graphql';
+      name: string;
+      operation: string;
+      /** REV1: every segment after /graphql/, for the deny-list. */
+      segments: string[];
+    }
   | { kind: 'rest'; path: string };
 
 /** A GraphQL or REST call on an X API origin, else null. */
@@ -37,7 +43,12 @@ export function xApiCall(
   if (!origins.includes(parsed.origin)) return null;
   const name = graphqlOperationName(parsed.pathname);
   if (name)
-    return { kind: 'graphql', name, operation: normalizeOperation(name) };
+    return {
+      kind: 'graphql',
+      name,
+      operation: normalizeOperation(name),
+      segments: graphqlSegments(parsed.pathname) ?? [],
+    };
   const rest = /^(?:\/i\/api)?\/1\.1\/(.{1,200})$/.exec(parsed.pathname);
   if (rest) return { kind: 'rest', path: rest[1]! };
   return null;
@@ -153,11 +164,28 @@ export function deletionLike(
   return /[a-z]/.test(last) && deletionOperation(last);
 }
 
-/** The deny-list on every X API origin and both path forms. */
+/**
+ * X-LAND-1 REV1: the operation name a desktop rate window may carry. The
+ * desktop schema takes names of at most 64 characters; a longer name gives
+ * null, and the caller keeps its former class.
+ */
+export function desktopWindowName(pathname: string): string | null {
+  const name = graphqlOperationName(pathname);
+  return name !== null && name.length <= 64 ? name : null;
+}
+
+/**
+ * The deny-list on every X API origin and every path form. X-LAND-1 REV1:
+ * every GraphQL segment is checked, as deletionLike does, so the version
+ * skip cannot read /graphql/v2/CreateTweet/extra as "extra" and pass it.
+ */
 export function deniedCall(call: XApiCall | null): boolean {
   if (!call) return false;
   return call.kind === 'graphql'
-    ? DENIED_OPERATIONS.has(call.operation)
+    ? DENIED_OPERATIONS.has(call.operation) ||
+        call.segments.some((segment) =>
+          DENIED_OPERATIONS.has(normalizeOperation(segment)),
+        )
     : DENIED_REST.has(call.path);
 }
 

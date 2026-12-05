@@ -45,7 +45,7 @@ import type { PlatformCheckReason } from '../../../cli/errors.ts';
 import { planFill, fillSummary } from './plan.ts';
 import type { FillPlan } from './plan.ts';
 import { isPostAnswer, unexpectedAction } from './read.ts';
-import { graphqlOperationName, xApiOrigins } from '../api.ts';
+import { desktopWindowName, xApiOrigins } from '../api.ts';
 import { extract } from './extract.ts';
 import { mergeFillMedia } from './media.ts';
 import { structureReport, errorStop, XResponseWindows } from './report.ts';
@@ -491,9 +491,10 @@ export async function runFillWithDependencies(
           reset * 1000 >= options.now().getTime() - 86400000 &&
           reset * 1000 <= options.now().getTime() + 366 * 86400000
         ) {
-          // X-LAND-1: the shared reader names both hosts' path forms.
+          // X-LAND-1: the shared reader names both hosts' path forms; REV1:
+          // only names the desktop schema takes (64 characters at most).
           const operation =
-            graphqlOperationName(new URL(response.url()).pathname) ??
+            desktopWindowName(new URL(response.url()).pathname) ??
             (/^(?:\/i\/api\/|\/1\.1\/)/.test(new URL(response.url()).pathname)
               ? 'api-other'
               : 'other');

@@ -38,6 +38,7 @@ import { cleanDeletions, deletionPace } from './x/delete-pace.ts';
 import { XResponseWindows } from './x/rate-windows.ts';
 import { errorStop } from './x/fill/report.ts';
 import { rateWindow } from './confirmation-state.ts';
+import { desktopWindowName } from './x/api.ts';
 import type { XRateWindow } from '@socialprune/core/workspace/desktop-protocol';
 import { xWarningReason } from '../workspace/browser-journal.ts';
 import { xWarningNotice } from './copy.ts';
@@ -313,10 +314,9 @@ export async function runWithDependencies(
           reset * 1000 >= options.now().getTime() - 86400000 &&
           reset * 1000 <= options.now().getTime() + 366 * 86400000
         ) {
-          const operation =
-            new URL(url).pathname.match(
-              /^\/i\/api\/graphql\/[^/]+\/([A-Za-z0-9_]{1,64})\/?$/,
-            )?.[1] ?? 'other';
+          // X-LAND-1 REV1: the shared reader, so api.x.com deletion windows
+          // are named too (display only; the deciding windows already use it).
+          const operation = desktopWindowName(new URL(url).pathname) ?? 'other';
           const window = rateWindow(operation, limit, remaining, reset * 1000);
           desktopWindows.set(
             `${window.operation}|${window.operationName ?? ''}`,

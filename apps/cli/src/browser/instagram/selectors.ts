@@ -661,12 +661,59 @@ export function postAddress(
     return null;
   }
 }
+/**
+ * IG-OWNER-DIAG-1 (probe 03557710): which part of ownerMatchesProfile held,
+ * as closed booleans, counts and one closed text class. No names, texts, IDs
+ * or URLs. Diagnostic only; the rule itself is unchanged.
+ */
+export interface OwnerProfileFacts {
+  firstProfileIsOwner: boolean;
+  firstTextProfileExists: boolean;
+  firstTextProfileIsOwner: boolean;
+  firstTextProfileTextEqualsUsername: boolean;
+  profileLinks: number;
+  distinctProfileNames: number;
+  firstTextProfileText:
+    'username' | 'username-prefix' | 'display-name-like' | 'empty' | 'other';
+}
+export function ownerProfileFacts(
+  profiles: readonly { username: string; text: string }[],
+  owner: string,
+): OwnerProfileFacts {
+  const first = profiles[0];
+  const text = profiles.find((profile) => profile.text !== '');
+  const own = ownerName(owner);
+  const textClass = (): OwnerProfileFacts['firstTextProfileText'] => {
+    if (!text) return 'empty';
+    if (text.text === text.username) return 'username';
+    if (text.text.startsWith(`${text.username} `)) return 'username-prefix';
+    if (/\s/.test(text.text) || !/^[a-z0-9_.]{1,30}$/.test(text.text))
+      return 'display-name-like';
+    return 'other';
+  };
+  return {
+    firstProfileIsOwner:
+      first !== undefined && ownerName(first.username) === own,
+    firstTextProfileExists: text !== undefined,
+    firstTextProfileIsOwner:
+      text !== undefined && ownerName(text.username) === own,
+    firstTextProfileTextEqualsUsername:
+      text !== undefined && text.text === text.username,
+    profileLinks: profiles.length,
+    distinctProfileNames: new Set(
+      profiles.map((profile) => ownerName(profile.username)),
+    ).size,
+    firstTextProfileText: textClass(),
+  };
+}
 export interface PostProjection {
   kind: 'p' | 'reel';
   code: string;
   owner: string;
   ownerCount: number;
   ownerMatchesProfile: boolean;
+  /** IG-OWNER-DIAG-1: diagnostics only; absent in hand-built projections. */
+  ownerProfile?: OwnerProfileFacts;
   caption: string | null;
   captionComplete: boolean;
   createdAt: string | null;
@@ -754,6 +801,7 @@ export async function readPost(
     owner,
     ownerCount: names.size,
     ownerMatchesProfile,
+    ownerProfile: ownerProfileFacts(profiles, owner),
     caption: caption?.text.slice(0, 10000) ?? null,
     captionComplete: caption
       ? caption.complete && caption.text.length <= 10000

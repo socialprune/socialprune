@@ -1416,6 +1416,24 @@ export const ContextStepReportSchema = z
     ownerLinksOneAccount: z.boolean().optional(),
     ownerEqualsExport: z.boolean().optional(),
     firstProfileNamesOwner: z.boolean().optional(),
+    // IG-OWNER-DIAG-1: which part of the owner-profile rule held.
+    ownerProfile: z
+      .strictObject({
+        firstProfileIsOwner: z.boolean(),
+        firstTextProfileExists: z.boolean(),
+        firstTextProfileIsOwner: z.boolean(),
+        firstTextProfileTextEqualsUsername: z.boolean(),
+        profileLinks: z.number().int().nonnegative(),
+        distinctProfileNames: z.number().int().nonnegative(),
+        firstTextProfileText: z.enum([
+          'username',
+          'username-prefix',
+          'display-name-like',
+          'empty',
+          'other',
+        ]),
+      })
+      .optional(),
   })
   .refine(
     (value) =>

@@ -355,7 +355,15 @@ export function postPage(
   const unlinkedAvatar = variant.startsWith('video-avatar-');
   const header = unlinkedAvatar
     ? `<div><img src="/profiles/owner.png" alt="" style="width:32px;height:32px">${profile(firstProfile)}</div>`
-    : `<div><a href="/${escape(variant === 'owner-picture-profile' ? IG_FIXTURE.other.username : firstProfile)}/"><img src="/profiles/owner.png" alt=""></a>${profile(firstProfile)}</div>`;
+    : `<div><a href="/${escape(variant === 'owner-picture-profile' ? IG_FIXTURE.other.username : firstProfile)}/"><img src="/profiles/owner.png" alt=""></a>${
+        // IG-OWNER-DIAG-1: the owner's header link shows a display name.
+        variant === 'owner-display-name'
+          ? profile(firstProfile).replace(
+              `<span dir="auto">${escape(firstProfile)}</span>`,
+              '<span dir="auto">Generated Display Name</span>',
+            )
+          : profile(firstProfile)
+      }</div>`;
   const media =
     variant === 'video'
       ? '<video></video>'

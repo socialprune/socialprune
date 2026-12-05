@@ -1266,6 +1266,14 @@ export const ListWindowSchema = z
         .every(([, field]) => (field !== null) === value.observed),
   );
 export type ListWindow = z.infer<typeof ListWindowSchema>;
+// IG-OWNER-DIAG-1: the closed class of a profile link's text.
+const OwnerTextClassSchema = z.enum([
+  'username',
+  'username-prefix',
+  'display-name-like',
+  'empty',
+  'other',
+]);
 export const ContextStepReportSchema = z
   .looseObject({
     postReadingBudget: z
@@ -1425,13 +1433,12 @@ export const ContextStepReportSchema = z
         firstTextProfileTextEqualsUsername: z.boolean(),
         profileLinks: z.number().int().nonnegative(),
         distinctProfileNames: z.number().int().nonnegative(),
-        firstTextProfileText: z.enum([
-          'username',
-          'username-prefix',
-          'display-name-like',
-          'empty',
-          'other',
-        ]),
+        firstTextProfileText: OwnerTextClassSchema,
+        // REV1: the owner's own text link and site-section links.
+        ownerTextLinkExists: z.boolean(),
+        ownerTextLinkTextEqualsUsername: z.boolean(),
+        ownerTextLinkClass: OwnerTextClassSchema,
+        profileLinksSingleSegmentNonAccount: z.number().int().nonnegative(),
       })
       .optional(),
   })

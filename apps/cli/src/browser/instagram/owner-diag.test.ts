@@ -19,6 +19,59 @@ test('IG-OWNER-DIAG-1 the measured fake header holds every condition', () => {
     profileLinks: 2,
     distinctProfileNames: 1,
     firstTextProfileText: 'username',
+    ownerTextLinkExists: true,
+    ownerTextLinkTextEqualsUsername: true,
+    ownerTextLinkClass: 'username',
+    profileLinksSingleSegmentNonAccount: 0,
+  });
+});
+// REV1: the owner's own text link, read apart from the first text link.
+const foreign = { username: 'synth_other', text: 'synth_other' };
+test('IG-OWNER-DIAG-1 REV1 a foreign text link first and a clean owner link', () => {
+  expect(ownerProfileFacts([foreign, header], owner)).toMatchObject({
+    firstTextProfileIsOwner: false,
+    ownerTextLinkExists: true,
+    ownerTextLinkTextEqualsUsername: true,
+    ownerTextLinkClass: 'username',
+  });
+});
+test('IG-OWNER-DIAG-1 REV1 a foreign text link first and an owner link with a display name', () => {
+  expect(
+    ownerProfileFacts(
+      [foreign, { username: owner, text: 'Synth Moss' }],
+      owner,
+    ),
+  ).toMatchObject({
+    firstTextProfileIsOwner: false,
+    ownerTextLinkExists: true,
+    ownerTextLinkTextEqualsUsername: false,
+    ownerTextLinkClass: 'display-name-like',
+  });
+});
+test('IG-OWNER-DIAG-1 REV1 a navigation link first takes the first text slot and is counted', () => {
+  expect(
+    ownerProfileFacts(
+      [
+        { username: 'explore', text: 'Explore' },
+        { username: 'reels', text: '' },
+        header,
+      ],
+      owner,
+    ),
+  ).toMatchObject({
+    firstProfileIsOwner: false,
+    firstTextProfileIsOwner: false,
+    firstTextProfileText: 'display-name-like',
+    ownerTextLinkExists: true,
+    ownerTextLinkTextEqualsUsername: true,
+    profileLinksSingleSegmentNonAccount: 2,
+  });
+});
+test('IG-OWNER-DIAG-1 REV1 no owner text link', () => {
+  expect(ownerProfileFacts([avatar, foreign], owner)).toMatchObject({
+    ownerTextLinkExists: false,
+    ownerTextLinkTextEqualsUsername: false,
+    ownerTextLinkClass: 'empty',
   });
 });
 test('IG-OWNER-DIAG-1 a first profile link on another account', () => {

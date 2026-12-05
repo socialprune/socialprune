@@ -8373,6 +8373,11 @@ test('IG-OWNER-DIAG-1 a display name in the header owner link fails only the tex
         firstTextProfileIsOwner: true,
         firstTextProfileTextEqualsUsername: false,
         firstTextProfileText: 'display-name-like',
+        // REV1: the same link is the owner's text link.
+        ownerTextLinkExists: true,
+        ownerTextLinkTextEqualsUsername: false,
+        ownerTextLinkClass: 'display-name-like',
+        profileLinksSingleSegmentNonAccount: 0,
       },
     });
     expect(report.steps[0]).toMatchObject({

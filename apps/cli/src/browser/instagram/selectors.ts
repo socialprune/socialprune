@@ -673,8 +673,37 @@ export interface OwnerProfileFacts {
   firstTextProfileTextEqualsUsername: boolean;
   profileLinks: number;
   distinctProfileNames: number;
-  firstTextProfileText:
-    'username' | 'username-prefix' | 'display-name-like' | 'empty' | 'other';
+  firstTextProfileText: OwnerTextClass;
+  /** REV1: the first profile link with text that names the owner. */
+  ownerTextLinkExists: boolean;
+  ownerTextLinkTextEqualsUsername: boolean;
+  ownerTextLinkClass: OwnerTextClass;
+  /** REV1: profile links whose single segment is a known site section. */
+  profileLinksSingleSegmentNonAccount: number;
+}
+type OwnerTextClass =
+  'username' | 'username-prefix' | 'display-name-like' | 'empty' | 'other';
+// REV1: single path segments that are Instagram sections, not accounts.
+const NON_ACCOUNT_SEGMENTS = new Set([
+  'explore',
+  'reels',
+  'direct',
+  'accounts',
+  'stories',
+  'about',
+  'legal',
+  'p',
+  'reel',
+]);
+function textClassOf(
+  link: { username: string; text: string } | undefined,
+): OwnerTextClass {
+  if (!link) return 'empty';
+  if (link.text === link.username) return 'username';
+  if (link.text.startsWith(`${link.username} `)) return 'username-prefix';
+  if (/\s/.test(link.text) || !/^[a-z0-9_.]{1,30}$/.test(link.text))
+    return 'display-name-like';
+  return 'other';
 }
 export function ownerProfileFacts(
   profiles: readonly { username: string; text: string }[],
@@ -683,14 +712,10 @@ export function ownerProfileFacts(
   const first = profiles[0];
   const text = profiles.find((profile) => profile.text !== '');
   const own = ownerName(owner);
-  const textClass = (): OwnerProfileFacts['firstTextProfileText'] => {
-    if (!text) return 'empty';
-    if (text.text === text.username) return 'username';
-    if (text.text.startsWith(`${text.username} `)) return 'username-prefix';
-    if (/\s/.test(text.text) || !/^[a-z0-9_.]{1,30}$/.test(text.text))
-      return 'display-name-like';
-    return 'other';
-  };
+  const ownerText = profiles.find(
+    (profile) => profile.text !== '' && ownerName(profile.username) === own,
+  );
+  const textClass = () => textClassOf(text);
   return {
     firstProfileIsOwner:
       first !== undefined && ownerName(first.username) === own,
@@ -704,6 +729,13 @@ export function ownerProfileFacts(
       profiles.map((profile) => ownerName(profile.username)),
     ).size,
     firstTextProfileText: textClass(),
+    ownerTextLinkExists: ownerText !== undefined,
+    ownerTextLinkTextEqualsUsername:
+      ownerText !== undefined && ownerText.text === ownerText.username,
+    ownerTextLinkClass: textClassOf(ownerText),
+    profileLinksSingleSegmentNonAccount: profiles.filter((profile) =>
+      NON_ACCOUNT_SEGMENTS.has(profile.username.toLowerCase()),
+    ).length,
   };
 }
 export interface PostProjection {

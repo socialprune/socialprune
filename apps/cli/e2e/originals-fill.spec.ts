@@ -235,6 +235,8 @@ for (const variant of [
   'order-optional-missing-wrapper',
   'order-optional-wrong-focal',
   'order-window-short',
+  // X-LAND-1: the page's TweetDetail answer comes from the API host.
+  'order-window-api-host',
   'order-window-long',
   'order-window-side-429',
   'order-window-media-side-429',
@@ -631,7 +633,14 @@ for (const variant of [
         response.end('{}');
         return;
       }
-      if (pathname?.startsWith('/i/api/graphql/')) {
+      if (
+        pathname?.startsWith('/i/api/graphql/') ||
+        (variant === 'order-window-api-host' &&
+          pathname?.startsWith('/graphql/'))
+      ) {
+        // X-LAND-1: the API host answers cross-origin as api.x.com does.
+        if (variant === 'order-window-api-host')
+          response.setHeader('Access-Control-Allow-Origin', '*');
         const id = (
           JSON.parse(
             new URL(request.url!, TEST_ORIGINS.x).searchParams.get(
@@ -949,7 +958,7 @@ for (const variant of [
                                 )
                               : null;
       response.end(
-        `${account}${variant === 'delayed-many' ? Array.from({ length: 13 }, (_, i) => `<article data-testid="tweet"><a href="/generated/status/${2000 + i}"><time>2026</time></a><p data-testid="tweetText">Generated other post</p></article>`).join('') : ''}${visibilityMarkup ?? (variant === 'order-own-photos' ? ownPhotoMarkup(pathname!.split('/').at(-1)!) : variant.startsWith('order-card-') ? cardComparisonMarkup(pathname!.split('/').at(-1)!, variant === 'order-card-quote' ? 'quote' : variant === 'order-card-video' ? 'video' : variant === 'order-card-rendered-link' ? 'rendered-link' : variant === 'order-card-missing-rendered-link' || variant === 'order-card-full-mismatch' ? 'missing-rendered-link' : 'link') : variant.startsWith('order-display-') ? displayComparisonMarkup(pathname!.split('/').at(-1)!) : variant === 'unavailable' || variant === 'tombstone' ? '<p>Generated unavailable message</p>' : `<article data-testid="tweet"><a href="/generated/status/${pathname!.split('/').at(-1)}"><time>2026</time></a><p data-testid="tweetText">${variant === 'order-text-mismatch' ? 'Generated wrong visible text' : DETAIL_FIXTURE.longText}</p>${variant === 'order-media-mismatch' ? '<a role="link" href="/generated/status/' + pathname!.split('/').at(-1) + '/photo/1"><div data-testid="tweetPhoto"><img alt="Generated" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></div></a>' : ''}</article>`)}<script>${variant === 'external-aborted' ? `fetch('${TEST_ORIGINS.foreign}/generated/CreateCheckoutSession',{method:'POST',mode:'no-cors'}).catch(()=>{});` : ''}${variant === 'unexpected' || variant === 'background' ? `fetch('${variant === 'unexpected' ? '/i/api/graphql/generated/FavoriteTweet' : '/i/api/telemetry'}',{method:'POST'});` : ''}fetch('/i/api/graphql/generated/TweetDetail?variables='+encodeURIComponent(JSON.stringify({focalTweetId:'${pathname!.split('/').at(-1)}'})))</script>`,
+        `${account}${variant === 'delayed-many' ? Array.from({ length: 13 }, (_, i) => `<article data-testid="tweet"><a href="/generated/status/${2000 + i}"><time>2026</time></a><p data-testid="tweetText">Generated other post</p></article>`).join('') : ''}${visibilityMarkup ?? (variant === 'order-own-photos' ? ownPhotoMarkup(pathname!.split('/').at(-1)!) : variant.startsWith('order-card-') ? cardComparisonMarkup(pathname!.split('/').at(-1)!, variant === 'order-card-quote' ? 'quote' : variant === 'order-card-video' ? 'video' : variant === 'order-card-rendered-link' ? 'rendered-link' : variant === 'order-card-missing-rendered-link' || variant === 'order-card-full-mismatch' ? 'missing-rendered-link' : 'link') : variant.startsWith('order-display-') ? displayComparisonMarkup(pathname!.split('/').at(-1)!) : variant === 'unavailable' || variant === 'tombstone' ? '<p>Generated unavailable message</p>' : `<article data-testid="tweet"><a href="/generated/status/${pathname!.split('/').at(-1)}"><time>2026</time></a><p data-testid="tweetText">${variant === 'order-text-mismatch' ? 'Generated wrong visible text' : DETAIL_FIXTURE.longText}</p>${variant === 'order-media-mismatch' ? '<a role="link" href="/generated/status/' + pathname!.split('/').at(-1) + '/photo/1"><div data-testid="tweetPhoto"><img alt="Generated" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></div></a>' : ''}</article>`)}<script>${variant === 'external-aborted' ? `fetch('${TEST_ORIGINS.foreign}/generated/CreateCheckoutSession',{method:'POST',mode:'no-cors'}).catch(()=>{});` : ''}${variant === 'unexpected' || variant === 'background' ? `fetch('${variant === 'unexpected' ? '/i/api/graphql/generated/FavoriteTweet' : '/i/api/telemetry'}',{method:'POST'});` : ''}fetch('${variant === 'order-window-api-host' ? `http://localhost:${TEST_PORTS.x}/graphql/generated/TweetDetail` : '/i/api/graphql/generated/TweetDetail'}?variables='+encodeURIComponent(JSON.stringify({focalTweetId:'${pathname!.split('/').at(-1)}'})))</script>`,
       );
     });
     await new Promise<void>((resolve) =>
@@ -1087,6 +1096,10 @@ for (const variant of [
             ? {
                 testResponseOrigin: `http://127.0.0.1:${TEST_PORTS.reviewMedia}`,
               }
+            : {}),
+          // X-LAND-1: the fake's second host plays api.x.com.
+          ...(variant === 'order-window-api-host'
+            ? { apiOrigin: `http://localhost:${TEST_PORTS.x}` }
             : {}),
           port: TEST_PORTS.confirmation,
           responseMs: flow
@@ -1499,6 +1512,19 @@ for (const variant of [
             );
             for (const value of [DETAIL_FIXTURE.id, FIXTURE.account.handle])
               expect(report).not.toContain(value);
+          }
+          // X-LAND-1: every answer came from the API host's path form.
+          if (variant === 'order-window-api-host') {
+            expect(
+              requests.filter((url) =>
+                url.startsWith('/graphql/generated/TweetDetail'),
+              ).length,
+            ).toBeGreaterThanOrEqual(2);
+            expect(
+              requests.some((url) =>
+                url.startsWith('/i/api/graphql/generated/TweetDetail'),
+              ),
+            ).toBe(false);
           }
           expect(context!.pages()).toHaveLength(0);
           return;

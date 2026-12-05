@@ -45,7 +45,7 @@ import type { PlatformCheckReason } from '../../../cli/errors.ts';
 import { planFill, fillSummary } from './plan.ts';
 import type { FillPlan } from './plan.ts';
 import { isPostAnswer, unexpectedAction } from './read.ts';
-import { xApiOrigins } from '../api.ts';
+import { graphqlOperationName, xApiOrigins } from '../api.ts';
 import { extract } from './extract.ts';
 import { mergeFillMedia } from './media.ts';
 import { structureReport, errorStop, XResponseWindows } from './report.ts';
@@ -149,7 +149,8 @@ async function pageAnswer(
             contentType: 'application/json',
           },
           id,
-          deps.origin,
+          // X-LAND-1: the answer may come from the API origin too.
+          xApiOrigins(deps.origin, deps.apiOrigin),
         ),
       { timeout: deps.responseMs },
     )
@@ -400,7 +401,9 @@ export async function runFillWithDependencies(
   let rateLimited = false;
   let projectionFailure: Error | undefined;
   const windows = new XResponseWindows(
-    deps.origin === X_ORIGIN ? undefined : deps.origin,
+    deps.origin === X_ORIGIN
+      ? undefined
+      : xApiOrigins(deps.origin, deps.apiOrigin),
   );
   const desktopWindows = new Map<string, XRateWindow>();
   let readback: ReadbackOutcome | undefined;
@@ -453,6 +456,9 @@ export async function runFillWithDependencies(
     if (!options.session) allowed.push(new URL(confirmation.url).origin);
     if (deps.origin !== X_ORIGIN && deps.testResponseOrigin)
       allowed.push(deps.testResponseOrigin);
+    // X-LAND-1: a fake's API origin; production already lists api.x.com.
+    if (deps.origin !== X_ORIGIN && deps.apiOrigin)
+      allowed.push(deps.apiOrigin);
     await restrictOrigins(context, allowed, abortedHosts);
     context.on('response', (response) => {
       if (
@@ -485,11 +491,10 @@ export async function runFillWithDependencies(
           reset * 1000 >= options.now().getTime() - 86400000 &&
           reset * 1000 <= options.now().getTime() + 366 * 86400000
         ) {
+          // X-LAND-1: the shared reader names both hosts' path forms.
           const operation =
-            new URL(response.url()).pathname.match(
-              /^\/i\/api\/graphql\/[^/]+\/([A-Za-z0-9_]{1,64})\/?$/,
-            )?.[1] ??
-            (new URL(response.url()).pathname.startsWith('/i/api/')
+            graphqlOperationName(new URL(response.url()).pathname) ??
+            (/^(?:\/i\/api\/|\/1\.1\/)/.test(new URL(response.url()).pathname)
               ? 'api-other'
               : 'other');
           const window = rateWindow(operation, limit, remaining, reset * 1000);

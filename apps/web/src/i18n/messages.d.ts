@@ -301,6 +301,7 @@ declare global {
     'desktop.token.CONTEXT_ORDER_INVALID': Record<never, never>;
     'desktop.token.COUNT_MISMATCH': Record<never, never>;
     'desktop.token.DELETE_FAILED': Record<never, never>;
+    'desktop.token.DELETE_ORDER_INVALID': Record<never, never>;
     'desktop.token.DISK_LOW': Record<never, never>;
     'desktop.token.DUPLICATE_ID': Record<never, never>;
     'desktop.token.ENDPOINT_NOT_CONFIRMED': Record<never, never>;
@@ -398,6 +399,8 @@ declare global {
     'desktop.token.WORKSPACE_BUSY': Record<never, never>;
     'desktop.token.WORKSPACE_INVALID': Record<never, never>;
     'desktop.token.WORKSPACE_SCHEMA_UNSUPPORTED': Record<never, never>;
+    'desktop.token.X_CANARY_CHECK_FAILED': Record<never, never>;
+    'desktop.token.X_MUTATION_TARGET': Record<never, never>;
     'desktop.token.X_WARNING_CARD_REQUIRED': Record<never, never>;
     'desktop.token.X_WARNING_DAY': Record<never, never>;
     'desktop.token.X_WARNING_RESTORE_BLOCKED': Record<never, never>;
@@ -522,6 +525,7 @@ declare global {
     'desktop.token.unspecified': Record<never, never>;
     'desktop.token.verify': Record<never, never>;
     'desktop.token.window-full': Record<never, never>;
+    'desktop.token.window-minimized': Record<never, never>;
     'desktop.token.window-not-rendering': Record<never, never>;
     'desktop.token.withdrawn': Record<never, never>;
     'desktop.token.x-window-long': Record<never, never>;

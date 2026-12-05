@@ -35,6 +35,10 @@ export const DesktopCliErrorCodeSchema = z.enum([
   'CANARY_REQUIRED',
   'CANARY_NO_SECOND_SOURCE',
   'CANARY_CHECK_FAILED',
+  // X deletion by written order (X-OHNEKLICK-1) and request binding (X-API-1).
+  'X_CANARY_CHECK_FAILED',
+  'X_MUTATION_TARGET',
+  'DELETE_ORDER_INVALID',
   'PAGE_LANGUAGE',
   'INSTAGRAM_SHAPE_CHANGED',
   'CONTEXT_FAILED',
@@ -125,6 +129,7 @@ export const XPlatformCheckTokenSchema = z.enum([
   'account-changed',
   'unspecified',
   'http-429',
+  'window-minimized',
 ]);
 /** apps/cli/src/browser/instagram/report.ts: CONTEXT_STOP_TOKENS. */
 export const InstagramStopTokenSchema = z.enum([

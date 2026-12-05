@@ -46,9 +46,12 @@ const between = (random: Random, low: number, high: number) =>
   low + random() * (high - low);
 /**
  * X-LAND-1 HUMAN-1 (PR #133 suites, 2026-12-04: fy 35/43 against the 0.81
- * bound): the page measures the press at mouseup, after the hold, with
- * whole-pixel event coordinates, so a point drawn on the inner edge could
- * read up to about half a pixel further out. Draw and accept 1 px inside.
+ * bound): the page measures the press at mouseup, after the hold, against
+ * the box it has then. From the inner edge of a 43 px control (34.4 px)
+ * whole-pixel coordinates give 34, so the control moved or changed size by a
+ * fraction of a pixel after the last read; which of the two was not
+ * measured. Draw and accept 1 px inside, which keeps a shift of 1 px within
+ * the bound.
  */
 export const PRESS_MARGIN_PX = 1;
 /** One axis of the inner 60 percent, shrunk by the press margin. */

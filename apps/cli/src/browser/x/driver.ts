@@ -504,7 +504,11 @@ export async function pageDriver(options: {
           options.focalSettleMs,
         ),
         rateStop,
+        // X-VERIFY-1: a deletion-like request the page sent during the read
+        // (aborted by the route guard) stops the read at once.
+        targetStop,
       ]);
+      guard();
       return { current, state };
     } catch (error) {
       // X-MINIMIZED-1: a render timeout in a minimized window says so.

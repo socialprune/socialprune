@@ -62,7 +62,9 @@ export type Variant =
   | 'parent-first'
   | 'never-focal'
   // X-QUOTE-1: the reposted post quotes another post (nested article).
-  | 'quoted-original';
+  | 'quoted-original'
+  // X-VERIFY-1: the status page posts a deletion on load.
+  | 'page-delete';
 export async function fakeX(port = TEST_PORTS.x) {
   // X-API-1: the same server under a second host name, as api.x.com.
   const apiOrigin = `http://localhost:${port}`;
@@ -412,6 +414,12 @@ export async function fakeX(port = TEST_PORTS.x) {
     ${variant === 'external' ? `const decoy=document.createElement('img');decoy.src='${TEST_ORIGINS.foreign}/decoy';document.body.appendChild(decoy);fetch('${TEST_ORIGINS.foreign}/generated/CreateCheckoutSession',{method:'POST',mode:'no-cors'}).catch(()=>{});` : ''}
     ${variant === 'mutation' ? "fetch('/i/api/graphql/generated/FavoriteTweet',{method:'POST'}).catch(()=>{});" : ''}
     ${variant === 'side-429' ? "fetch('/i/api/generated-limit').catch(()=>{});" : ''}
+    ${
+      // X-VERIFY-1: the page itself sends a deletion to the API host on load.
+      variant === 'page-delete'
+        ? `fetch('${apiOrigin}/graphql/generated/deleteTweetMutation',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({variables:{tweetId:'${id}'},queryId:'generated'})}).catch(()=>{});`
+        : ''
+    }
     </script></body></html>`);
   });
   server.on('connection', (socket) => {

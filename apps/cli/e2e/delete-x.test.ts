@@ -2999,6 +2999,114 @@ test.each([false, true])(
     }
   },
 );
+// X-VERIFY-1 (the owner's answer A of 2026-12-06): the written delete-x
+// order also starts the read-only read-back of ambiguous attempts.
+async function seedAmbiguous(h: Awaited<ReturnType<typeof harness>>) {
+  const writer = h.store.browserOutcomeWriter();
+  const run = {
+    runId: 'verify-order-prior',
+    platform: 'x' as const,
+    accountKey: FIXTURE.account.key,
+    mode: 'delete' as const,
+    planHash: h.plan.hash,
+    startedAt: FIXTURE.now,
+    endedAt: null,
+    endReason: null,
+    bodyShapes: {},
+    profileReport: null,
+  };
+  await writer.begin(run);
+  for (const row of h.plan.rows) {
+    const sending = (await writer.check(row, run.runId, FIXTURE.now, true))!;
+    await writer.settle({
+      attemptId: `verify-order-ambiguous-${row.item.id}`,
+      runId: run.runId,
+      itemId: row.item.id,
+      action: row.action,
+      state: 'ambiguous',
+      settles: sending.attemptId,
+      at: FIXTURE.now,
+      code: 'RESPONSE_UNKNOWN',
+    });
+  }
+  await writer.finish({ ...run, endedAt: FIXTURE.now, endReason: 'error' });
+}
+const deletionLikePosts = () =>
+  fake.requests.filter(
+    (r) =>
+      r.method !== 'GET' && /delete|unretweet|unrepost|graphql/i.test(r.path),
+  );
+test('X-VERIFY-1 an ordered read-back settles a gone entry deleted and a present one not deleted, sends nothing and counts its pages', async () => {
+  const h = await harness(['1001', '1002']);
+  h.virtualWaits();
+  try {
+    await seedAmbiguous(h);
+    fake.gone.add('1001');
+    h.setOrder(generatedOrder);
+    fake.requests.length = 0;
+    // No click at all: the order stands in for Start.
+    expect(await h.launch(true)).toMatchObject({
+      completed: 2,
+      endReason: 'done',
+    });
+    expect(deletionLikePosts()).toEqual([]);
+    expect(h.notices.join('')).toContain('stands in for Start');
+    const journal = await h.store.browserJournal();
+    const run = journal.runs.at(-1)! as unknown as {
+      runId: string;
+      mode: string;
+      pageOpens: number;
+      orderSha256: string;
+      readBack: boolean;
+    };
+    expect(run).toMatchObject({
+      mode: 'verify',
+      pageOpens: 2,
+      orderSha256: generatedOrder.sha256,
+      readBack: true,
+    });
+    const settled = (itemId: string) =>
+      journal.attempts
+        .filter((a) => a.itemId === itemId && a.action !== 'verify')
+        .at(-1)!.state;
+    expect(settled('x:1001')).toBe('deleted');
+    expect(settled('x:1002')).toBe('not-deleted');
+  } finally {
+    await h.close();
+  }
+});
+test.each([
+  ['side-429', 'PLATFORM_CHECK', 'http-429'],
+  ['page-delete', 'X_MUTATION_TARGET', undefined],
+] as const)(
+  'X-VERIFY-1 an ordered read-back stops at once on a planted %s, with nothing sent',
+  async (variant, code, reason) => {
+    const h = await harness(['1001', '1002']);
+    h.virtualWaits();
+    try {
+      await seedAmbiguous(h);
+      fake.variants.set('1001', variant);
+      h.setOrder(generatedOrder);
+      fake.requests.length = 0;
+      await expect(h.launch(true)).rejects.toMatchObject({
+        code,
+        ...(reason ? { reason } : {}),
+      });
+      // The page's own deletion was aborted before it reached the fake.
+      expect(deletionLikePosts()).toEqual([]);
+      // The second entry was never read.
+      expect(fake.requests.some((r) => r.id === '1002')).toBe(false);
+      const journal = await h.store.browserJournal();
+      expect(
+        journal.attempts
+          .filter((a) => a.itemId === 'x:1001' && a.action !== 'verify')
+          .at(-1)!.state,
+      ).toBe('ambiguous');
+    } finally {
+      await h.close();
+    }
+  },
+);
 // X-NEIGHBOUR-1 (run 00cb5d0a): a neighbour reply's page still rendering
 // the conversation stopped the run focal-count before the undo canary.
 test('X-NEIGHBOUR-1 a neighbour reply whose own article appears after its parent passes after the settle', async () => {

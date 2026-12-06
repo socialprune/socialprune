@@ -40,7 +40,9 @@ type Fault =
   // X-NEIGHBOUR-1: the neighbour's focal post stays unreadable after the
   // settle, before the canary or after it.
   | 'neighbour-unreadable-before'
-  | 'neighbour-unreadable-after';
+  | 'neighbour-unreadable-after'
+  // X-VERIFY-1: the first deletion's answer is ambiguous.
+  | 'ambiguous';
 async function harness(fault: Fault = 'none', minimizedBefore?: string) {
   const directory = await mkdtemp(join(tmpdir(), 'sp-x-ohneklick-'));
   const store = await SQLiteStore.open(join(directory, 'socialprune.sqlite'), {
@@ -85,7 +87,7 @@ async function harness(fault: Fault = 'none', minimizedBefore?: string) {
         close: () => Promise.resolve(),
       }),
   };
-  const run = async (withOrder: boolean) =>
+  const run = async (withOrder: boolean, verify = false) =>
     runWithDependencies(
       {
         store,
@@ -100,7 +102,7 @@ async function harness(fault: Fault = 'none', minimizedBefore?: string) {
           handle: FIXTURE.account.handle,
         },
         executablePath: 'generated',
-        verify: false,
+        verify,
         list: '',
         lang: 'en',
         signal: new AbortController().signal,
@@ -193,6 +195,11 @@ async function harness(fault: Fault = 'none', minimizedBefore?: string) {
             },
             delete: (id: string, action: string) => {
               calls.push(`delete:${id}`);
+              if (fault === 'ambiguous')
+                return Promise.resolve({
+                  state: 'ambiguous' as const,
+                  code: 'RESPONSE_UNKNOWN',
+                });
               deleted.add(id);
               return Promise.resolve({
                 state: 'deleted' as const,
@@ -369,6 +376,47 @@ test('X-NEIGHBOUR-1 a kept neighbour unreadable after the canary still stops the
       'delete:1001',
     ]);
     expect(h.calls.at(-1)).toBe('owner:1005');
+  } finally {
+    await h.close();
+  }
+});
+test('X-VERIFY-1 an ordered read-back waits for nothing, only reads, settles the ambiguous attempt and records the order by hash', async () => {
+  const h = await harness('ambiguous');
+  try {
+    await expect(h.run(true)).rejects.toBeDefined();
+    const deletes = h.calls.filter((c) => c.startsWith('delete:')).length;
+    expect(deletes).toBe(1);
+    h.calls.length = 0;
+    expect(await h.run(true, true)).toMatchObject({ endReason: 'done' });
+    // Nothing waited for a click; only status pages were read.
+    expect(h.waits).toEqual([]);
+    expect(h.calls).toEqual(['inspect:1001']);
+    const journal = await h.store.browserJournal();
+    const verifyRun = journal.runs.at(-1)! as unknown as {
+      runId: string;
+      mode: string;
+      orderSha256: string;
+      standsInFor: string;
+      readBack: boolean;
+      pageOpens: number;
+    };
+    expect(verifyRun).toMatchObject({
+      mode: 'verify',
+      orderSha256: order.sha256,
+      standsInFor: 'start',
+      readBack: true,
+      pageOpens: 1,
+    });
+    expect(
+      journal.attempts
+        .filter((a) => a.runId === verifyRun.runId)
+        .map((a) => [a.action, a.state]),
+    ).toEqual([['verify', 'not-deleted']]);
+    expect(
+      journal.attempts
+        .filter((a) => a.itemId === 'x:1001' && a.action === 'delete-post')
+        .at(-1)!.state,
+    ).toBe('not-deleted');
   } finally {
     await h.close();
   }

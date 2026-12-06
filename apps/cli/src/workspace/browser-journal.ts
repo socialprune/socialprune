@@ -1117,7 +1117,12 @@ export class BrowserOutcomeWriter {
       throw new CliError('DELETE_ORDER_INVALID');
     await this.transact(async (tx) => {
       const run = await tx.browserRuns.get(runId);
-      if (run?.platform !== 'x' || run.mode !== 'delete' || run.endedAt)
+      // X-VERIFY-1: the same order also starts the read-only read-back.
+      if (
+        run?.platform !== 'x' ||
+        (run.mode !== 'delete' && run.mode !== 'verify') ||
+        run.endedAt
+      )
         throw new CliError('DELETE_ORDER_INVALID');
       this.db
         .prepare('INSERT INTO browser_order_audit VALUES(?,?,?,NULL,?)')
@@ -1125,13 +1130,23 @@ export class BrowserOutcomeWriter {
           runId,
           'agent-on-order',
           sha256,
-          JSON.stringify({
-            scope: 'delete-x',
-            startedBy: 'agent-on-order',
-            orderSha256: sha256,
-            standsInFor: 'start',
-            canaryChecks: [],
-          }),
+          JSON.stringify(
+            run.mode === 'verify'
+              ? {
+                  scope: 'delete-x',
+                  startedBy: 'agent-on-order',
+                  orderSha256: sha256,
+                  standsInFor: 'start',
+                  readBack: true,
+                }
+              : {
+                  scope: 'delete-x',
+                  startedBy: 'agent-on-order',
+                  orderSha256: sha256,
+                  standsInFor: 'start',
+                  canaryChecks: [],
+                },
+          ),
         );
     });
   }

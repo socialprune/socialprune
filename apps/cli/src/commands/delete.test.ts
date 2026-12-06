@@ -36,7 +36,7 @@ beforeEach(() => {
   browser.fill.mockResolvedValue({ completed: 0, endReason: 'done' });
 });
 
-async function invoke(args: string[]) {
+async function invoke(args: string[], terminal = true) {
   const stdout: string[] = [],
     stderr: string[] = [];
   const context = {
@@ -44,7 +44,7 @@ async function invoke(args: string[]) {
       { write: (text) => stdout.push(text) },
       { write: (text) => stderr.push(text) },
     ),
-    stdoutIsTerminal: true,
+    stdoutIsTerminal: terminal,
   };
   const code = await executeCli(args, context);
   return {
@@ -359,6 +359,170 @@ for (const command of commands) {
     }
   });
 }
+// X-VERIFY-1 (the owner's answer A of 2026-12-06): the written delete-x
+// order also covers the read-only read-back.
+async function orderFile(directory: string, account: string, extra = {}) {
+  const { writeFile } = await import('node:fs/promises');
+  const path = join(directory, `order-${Object.keys(extra).length}.json`);
+  await writeFile(
+    path,
+    JSON.stringify({
+      scope: 'delete-x',
+      account,
+      givenAt: '2026-12-06T10:27:00+01:00',
+      statement: 'Generated statement',
+      source: 'generated source',
+      acceptCanary: true,
+      ...extra,
+    }),
+  );
+  return path;
+}
+test('X-VERIFY-1 --verify --order with a valid order passes the argument checks without a terminal and reaches the read-back', async () => {
+  const h = await inputs('current-minimal');
+  const directory = await mkdtemp(join(tmpdir(), 'socialprune-verify-order-'));
+  try {
+    const order = await orderFile(directory, h.handle);
+    const result = await invoke(
+      [
+        'delete',
+        'x',
+        ...h.args,
+        '--profile',
+        'generated-dedicated-profile',
+        '--verify',
+        '--order',
+        order,
+      ],
+      false,
+    );
+    expect(result.code).toBe(0);
+    expect(browser.deletion).toHaveBeenCalledOnce();
+    const options = browser.deletion.mock.calls[0]![0] as {
+      verify: boolean;
+      order: { sha256: string; value: { scope: string } };
+    };
+    expect(options.verify).toBe(true);
+    expect(options.order.value.scope).toBe('delete-x');
+    expect(options.order.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(result.stderr).toContain('It stands in for Start of the read-back');
+  } finally {
+    await h.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+test('X-VERIFY-1 an order perDay above the read-back cap is held at 100, a lower one lowers it', async () => {
+  const h = await inputs('current-minimal');
+  const directory = await mkdtemp(join(tmpdir(), 'socialprune-verify-order-'));
+  try {
+    for (const [perDay, expected] of [
+      [200, 100],
+      [40, 40],
+    ] as const) {
+      browser.deletion.mockClear();
+      const order = await orderFile(directory, h.handle, { perDay });
+      const result = await invoke(
+        [
+          'delete',
+          'x',
+          ...h.args,
+          '--profile',
+          'generated-dedicated-profile',
+          '--verify',
+          '--order',
+          order,
+        ],
+        false,
+      );
+      expect(result.code).toBe(0);
+      expect(browser.deletion.mock.calls[0]![0]).toMatchObject({
+        perDay: expected,
+      });
+    }
+  } finally {
+    await h.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+test.each([
+  ['an unknown field', { secondsPerPage: 10 }],
+  ['another account', { account: 'generated_other' }],
+  ['another scope', { scope: 'context-instagram' }],
+])(
+  'X-VERIFY-1 --verify --order with %s refuses DELETE_ORDER_INVALID before profile or browser access',
+  async (_name, extra) => {
+    const h = await inputs('current-minimal');
+    const directory = await mkdtemp(
+      join(tmpdir(), 'socialprune-verify-order-'),
+    );
+    try {
+      const order = await orderFile(directory, h.handle, extra);
+      const result = await invoke(
+        [
+          'delete',
+          'x',
+          ...h.args,
+          '--profile',
+          'generated-dedicated-profile',
+          '--verify',
+          '--order',
+          order,
+        ],
+        false,
+      );
+      expect(result.envelope.error?.code).toBe('DELETE_ORDER_INVALID');
+      expect(browser.validate).not.toHaveBeenCalled();
+      expect(browser.installed).not.toHaveBeenCalled();
+      expect(browser.deletion).not.toHaveBeenCalled();
+    } finally {
+      await h.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+test('X-VERIFY-1 --verify without an order and without a terminal is still NOT_INTERACTIVE', async () => {
+  const h = await inputs('current-minimal');
+  try {
+    const result = await invoke(
+      [
+        'delete',
+        'x',
+        ...h.args,
+        '--profile',
+        'generated-dedicated-profile',
+        '--verify',
+      ],
+      false,
+    );
+    expect(result.envelope.error?.code).toBe('NOT_INTERACTIVE');
+    expect(browser.deletion).not.toHaveBeenCalled();
+  } finally {
+    await h.close();
+  }
+});
+test('X-VERIFY-1 --order with --acknowledge-warning is still refused', async () => {
+  const h = await inputs('current-minimal');
+  const directory = await mkdtemp(join(tmpdir(), 'socialprune-verify-order-'));
+  try {
+    const order = await orderFile(directory, h.handle);
+    const result = await invoke([
+      'delete',
+      'x',
+      ...h.args,
+      '--profile',
+      'generated-dedicated-profile',
+      '--acknowledge-warning',
+      'generated-run',
+      '--order',
+      order,
+    ]);
+    expect(result.envelope.error?.code).toBe('INVALID_ARGUMENTS');
+    expect(browser.validate).not.toHaveBeenCalled();
+  } finally {
+    await h.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 test('delete x --verify: missing account name refuses before profile validation', async () => {
   const h = await inputs('missing-account');
   try {

@@ -180,8 +180,8 @@ export async function deleteHandler(flags: DeleteFlags, context: CliContext) {
     const orderText = order
       ? flags.verify
         ? flags.lang === 'de'
-          ? `Schriftlicher Auftrag delete-x für @${order.value.account} vom ${order.value.givenAt}, SHA-256 ${order.sha256}. Er ersetzt Start für das Nachlesen. Es wird nur gelesen, nichts geklickt und nichts gesendet. Tempo und Tageshöchstzahl bleiben unverändert.`
-          : `Written order delete-x for @${order.value.account} given ${order.value.givenAt}, SHA-256 ${order.sha256}. It stands in for Start of the read-back. The run only reads; it clicks nothing and sends nothing. Pace and daily cap stay unchanged.`
+          ? `Schriftlicher Auftrag delete-x für @${order.value.account} vom ${order.value.givenAt}, SHA-256 ${order.sha256}. Er ersetzt Start für das Nachlesen. Der Lauf liest nur, klickt nichts und sendet keine Löschung und keine Repost-Rücknahme. Tempo und Tageshöchstzahl bleiben unverändert.`
+          : `Written order delete-x for @${order.value.account} given ${order.value.givenAt}, SHA-256 ${order.sha256}. It stands in for Start of the read-back. The run only reads; it clicks nothing and sends no deletion and no repost undo. Pace and daily cap stay unchanged.`
         : flags.lang === 'de'
           ? `Schriftlicher Auftrag delete-x für @${order.value.account} vom ${order.value.givenAt}, SHA-256 ${order.sha256}. Er ersetzt Start, und eine automatische Prüfung ersetzt Weiter nach jeder der zwei Stichproben. Tageshöchstzahl: ${orderPerDay(perDay, order) ?? 200}. Tempo und Pausen bleiben unverändert.`
           : `Written order delete-x for @${order.value.account} given ${order.value.givenAt}, SHA-256 ${order.sha256}. It stands in for Start, and an automatic check replaces Continue after each of the two canaries. Daily cap: ${orderPerDay(perDay, order) ?? 200}. Pace and pauses stay unchanged.`

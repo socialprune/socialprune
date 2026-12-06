@@ -2961,6 +2961,44 @@ test('X-OHNEKLICK-1 a canary still present after its confirmed deletion stops th
     await h.close();
   }
 });
+// X-QUOTE-1 (runs 00cb5d0a, 8b25f40f): the reposted post quotes another
+// post, so the innermost article held no control and the undo canary's own
+// page stopped focal-count.
+test.each([false, true])(
+  'X-QUOTE-1 a repost whose original quotes another post is undone at the original after the automatic check, German %s',
+  async (german) => {
+    const h = await harness(['1001', '1004', '1005']);
+    h.virtualWaits();
+    h.setOrder(generatedOrder);
+    fake.setNewMarkup(true);
+    fake.setLanguage(german);
+    fake.variants.set('1004', 'quoted-original');
+    try {
+      expect(await h.launch()).toMatchObject({
+        completed: 2,
+        endReason: 'done',
+      });
+      const posts = fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      );
+      // The undo names the original, never the quoted post (61004).
+      expect(posts.map((r) => [r.path.split('/').at(-1), r.target])).toEqual([
+        ['DeleteTweet', '1001'],
+        ['DeleteRetweet', '71004'],
+      ]);
+      const run = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+        canaryChecks: { action: string; result: string }[];
+      };
+      expect(run.canaryChecks.map((c) => [c.action, c.result])).toEqual([
+        ['delete-post', 'passed'],
+        ['undo-repost', 'passed'],
+      ]);
+      expect(h.notices.join('')).not.toContain('focal-count');
+    } finally {
+      await h.close();
+    }
+  },
+);
 // X-NEIGHBOUR-1 (run 00cb5d0a): a neighbour reply's page still rendering
 // the conversation stopped the run focal-count before the undo canary.
 test('X-NEIGHBOUR-1 a neighbour reply whose own article appears after its parent passes after the settle', async () => {

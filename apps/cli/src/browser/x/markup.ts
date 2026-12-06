@@ -244,6 +244,43 @@ export function goneDecision(facts: {
     : 'not-gone';
 }
 /**
+ * X-QUOTE-1 (runs 00cb5d0a, 8b25f40f; X-READ-12): the repost focal is the one
+ * article holding exactly one repost control of its own (not inside a nested
+ * article) and none inside its nested articles. A reposted post that quotes
+ * another post renders the quote as a nested article without controls, so
+ * "the innermost article with a control" found nothing. Exactly one such
+ * article, else null (focal-count). counts per article: own = controls not
+ * in a nested article, nested = controls inside nested articles.
+ */
+export function repostFocalIndex(
+  articles: readonly { own: number; nested: number }[],
+): number | null {
+  // Every article holding any own control counts, so a quoted post with a
+  // control of its own makes the page ambiguous instead of picking one.
+  const holders = articles.flatMap((article, index) =>
+    article.own > 0 ? [index] : [],
+  );
+  if (holders.length !== 1) return null;
+  const chosen = articles[holders[0]!]!;
+  return chosen.own === 1 && chosen.nested === 0 ? holders[0]! : null;
+}
+/**
+ * X-QUOTE-1: hrefs minus those inside nested articles, as a multiset, so a
+ * quoted post's own status link never counts for the repost's original.
+ */
+export function ownHrefs(
+  all: readonly (string | null)[],
+  nested: readonly (string | null)[],
+): (string | null)[] {
+  const left = [...nested];
+  return all.filter((href) => {
+    const at = left.indexOf(href);
+    if (at === -1) return true;
+    left.splice(at, 1);
+    return false;
+  });
+}
+/**
  * REV3 (X-READ-2 fact 5): on a repost's own status page no article links the
  * repost ID; the reposted post sits in an inner article. The original ID is
  * the single distinct ID among that article's links that end exactly

@@ -14,6 +14,8 @@ import {
   PROFILE_LABEL,
   REPOST_CONTROL,
   repostFrom,
+  ownHrefs,
+  repostFocalIndex,
   repostOriginal,
   settleFocal,
   statusUrlBound,
@@ -217,7 +219,14 @@ export const xSelectors = {
       .or(page.getByTestId('error-detail'))
       .or(notFound)
       .or(pageNotFound);
-    if (kind === 'repost') ready = ready.or(this.repostFocalLocator(page));
+    // X-QUOTE-1: ready once any article holds a repost control; the focal
+    // decision comes in the settled read.
+    if (kind === 'repost')
+      ready = ready.or(
+        page
+          .locator('article')
+          .filter({ has: page.getByRole('button', { name: REPOST_CONTROL }) }),
+      );
     await this.rendered(page, ready, timeoutMs);
     const read = async () => ({
       errorDetail: await page.getByTestId('error-detail').count(),
@@ -280,13 +289,31 @@ export const xSelectors = {
     }
   },
   /**
-   * REV3 (X-READ-2 fact 5): on a repost's own page, the innermost articles
-   * holding a button whose label names the repost control.
+   * REV3 (X-READ-2 fact 5), X-QUOTE-1: on a repost's own page, the single
+   * article whose repost control is its own
+   * (repostFocalIndex); counts only, at most 20 articles. Else focal-count.
    */
-  repostFocalLocator(page: Page): Locator {
-    return page
-      .locator('article:not(:has(article))')
-      .filter({ has: page.getByRole('button', { name: REPOST_CONTROL }) });
+  async repostFocal(page: Page): Promise<Locator> {
+    const articles = page.locator('article');
+    const count = await articles.count();
+    if (count < 1 || count > 20)
+      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
+    const facts: { own: number; nested: number }[] = [];
+    for (let index = 0; index < count; index++) {
+      const article = articles.nth(index);
+      const all = await article
+        .getByRole('button', { name: REPOST_CONTROL })
+        .count();
+      const nested = await article
+        .locator('article')
+        .getByRole('button', { name: REPOST_CONTROL })
+        .count();
+      facts.push({ own: all - nested, nested });
+    }
+    const index = repostFocalIndex(facts);
+    if (index === null)
+      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
+    return one(articles.nth(index), 'focal-count');
   },
   /**
    * The focal post for an item kind. A repost on new markup whose own ID no
@@ -307,7 +334,7 @@ export const xSelectors = {
       return this.focal(page, id);
     if (!statusUrlBound(page.url(), id))
       throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
-    const post = await one(this.repostFocalLocator(page), 'focal-count');
+    const post = await this.repostFocal(page);
     await one(
       post.getByRole('button', { name: REPOST_CONTROL }),
       'focal-count',
@@ -327,13 +354,26 @@ export const xSelectors = {
     )
       return id;
     const post = await this.focalFor(page, id, 'repost');
-    const links = post.locator('a[href*="/status/"]');
-    const count = await links.count();
-    if (count > 40)
-      throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');
-    const hrefs: (string | null)[] = [];
-    for (let index = 0; index < count; index++)
-      hrefs.push(await links.nth(index).getAttribute('href'));
+    const read = async (links: Locator) => {
+      const count = await links.count();
+      if (count > 40)
+        throw new CliError(
+          'PLATFORM_CHECK',
+          undefined,
+          undefined,
+          'focal-count',
+        );
+      const hrefs: (string | null)[] = [];
+      for (let index = 0; index < count; index++)
+        hrefs.push(await links.nth(index).getAttribute('href'));
+      return hrefs;
+    };
+    // X-QUOTE-1: only the focal's own links; a quoted post's links (inside a
+    // nested article) never count.
+    const hrefs = ownHrefs(
+      await read(post.locator('a[href*="/status/"]')),
+      await read(post.locator('article').locator('a[href*="/status/"]')),
+    );
     const original = repostOriginal(hrefs, id);
     if (!original)
       throw new CliError('PLATFORM_CHECK', undefined, undefined, 'focal-count');

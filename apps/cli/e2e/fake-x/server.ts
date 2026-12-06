@@ -60,7 +60,9 @@ export type Variant =
   // X-NEIGHBOUR-1: a reply page with the parent first and the own reply
   // after 800 ms, or never.
   | 'parent-first'
-  | 'never-focal';
+  | 'never-focal'
+  // X-QUOTE-1: the reposted post quotes another post (nested article).
+  | 'quoted-original';
 export async function fakeX(port = TEST_PORTS.x) {
   // X-API-1: the same server under a second host name, as api.x.com.
   const apiOrigin = `http://localhost:${port}`;
@@ -352,7 +354,13 @@ export async function fakeX(port = TEST_PORTS.x) {
           variant === 'video-credit'
             ? `<video playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></video><a href="/generated_credit/status/8${id}">${german ? 'Aus' : 'From'} Generated credit</a>`
             : ''
-        }<a href="/hashtag/generated">#generated</a><div>Generated original post</div><button aria-label="${name.more}"><svg></svg></button><div aria-label="${german ? 'Reposten' : 'Repost'}"></div>${buttons}</article></article></main>`
+        }<a href="/hashtag/generated">#generated</a><div>Generated original post</div>${
+          // X-QUOTE-1 (X-READ-12): the original quotes another post,
+          // rendered as a nested article without controls.
+          variant === 'quoted-original'
+            ? `<article><a href="/generated_quoted">Generated quoted</a><a href="/generated_quoted/status/6${id}">Nov 1</a><a href="/generated_quoted/status/6${id}/analytics">Views</a><div>Generated quoted post</div></article>`
+            : ''
+        }<button aria-label="${name.more}"><svg></svg></button><div aria-label="${german ? 'Reposten' : 'Repost'}"></div>${buttons}</article></article></main>`
       : newMarkup
         ? `<main>${variant === 'tombstone' ? `<div><span>${german ? 'Dieser Post wurde vom Autor gelöscht.' : 'This Post was deleted by the Post author.'}</span></div>` : ''}${
             // X-SETTLE-1: X rebuilding the thread for about 1 s: the reply

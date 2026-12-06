@@ -8351,6 +8351,43 @@ test.each([
 // account-differs, so an owner refusal with a differing account now needs a
 // first profile link that disagrees; e26dd3d changed the fake `owner`
 // variant accordingly. Former row: ['owner', true, false, true].
+// IG-OWNER-DIAG-1 (probe 03557710): which part of the owner-profile rule
+// failed, closed fields only; not run on 2026-12-05 (no browser that night).
+test('IG-OWNER-DIAG-1 a display name in the header owner link fails only the text check and says so', async () => {
+  const h = await harness('success', 6);
+  h.fake.setPostVariant(1, 'owner-display-name');
+  try {
+    await h.start(true);
+    const run = (await h.store.browserJournal()).runs[0]!;
+    const text = await readFile(
+      join(h.directory, 'context', 'instagram', `canary-${run.runId}.json`),
+      'utf8',
+    );
+    const report = JSON.parse(text) as { steps: Record<string, unknown>[] };
+    expect(report.steps[1]).toMatchObject({
+      result: 'owner',
+      ownerCount: 1,
+      ownerProfile: {
+        firstProfileIsOwner: true,
+        firstTextProfileExists: true,
+        firstTextProfileIsOwner: true,
+        firstTextProfileTextEqualsUsername: false,
+        firstTextProfileText: 'display-name-like',
+        // REV1: the same link is the owner's text link.
+        ownerTextLinkExists: true,
+        ownerTextLinkTextEqualsUsername: false,
+        ownerTextLinkClass: 'display-name-like',
+        profileLinksSingleSegmentNonAccount: 0,
+      },
+    });
+    expect(report.steps[0]).toMatchObject({
+      ownerProfile: { firstTextProfileText: 'username' },
+    });
+    expect(text).not.toContain('Generated Display Name');
+  } finally {
+    await h.close();
+  }
+}, 120000);
 test.each([
   ['owner', true, false, false],
   ['collaboration', false, true, true],

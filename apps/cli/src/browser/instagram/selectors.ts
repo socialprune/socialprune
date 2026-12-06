@@ -661,12 +661,91 @@ export function postAddress(
     return null;
   }
 }
+/**
+ * IG-OWNER-DIAG-1 (probe 03557710): which part of ownerMatchesProfile held,
+ * as closed booleans, counts and one closed text class. No names, texts, IDs
+ * or URLs. Diagnostic only; the rule itself is unchanged.
+ */
+export interface OwnerProfileFacts {
+  firstProfileIsOwner: boolean;
+  firstTextProfileExists: boolean;
+  firstTextProfileIsOwner: boolean;
+  firstTextProfileTextEqualsUsername: boolean;
+  profileLinks: number;
+  distinctProfileNames: number;
+  firstTextProfileText: OwnerTextClass;
+  /** REV1: the first profile link with text that names the owner. */
+  ownerTextLinkExists: boolean;
+  ownerTextLinkTextEqualsUsername: boolean;
+  ownerTextLinkClass: OwnerTextClass;
+  /** REV1: profile links whose single segment is a known site section. */
+  profileLinksSingleSegmentNonAccount: number;
+}
+type OwnerTextClass =
+  'username' | 'username-prefix' | 'display-name-like' | 'empty' | 'other';
+// REV1: single path segments that are Instagram sections, not accounts.
+const NON_ACCOUNT_SEGMENTS = new Set([
+  'explore',
+  'reels',
+  'direct',
+  'accounts',
+  'stories',
+  'about',
+  'legal',
+  'p',
+  'reel',
+]);
+function textClassOf(
+  link: { username: string; text: string } | undefined,
+): OwnerTextClass {
+  if (!link) return 'empty';
+  if (link.text === link.username) return 'username';
+  if (link.text.startsWith(`${link.username} `)) return 'username-prefix';
+  if (/\s/.test(link.text) || !/^[a-z0-9_.]{1,30}$/.test(link.text))
+    return 'display-name-like';
+  return 'other';
+}
+export function ownerProfileFacts(
+  profiles: readonly { username: string; text: string }[],
+  owner: string,
+): OwnerProfileFacts {
+  const first = profiles[0];
+  const text = profiles.find((profile) => profile.text !== '');
+  const own = ownerName(owner);
+  const ownerText = profiles.find(
+    (profile) => profile.text !== '' && ownerName(profile.username) === own,
+  );
+  const textClass = () => textClassOf(text);
+  return {
+    firstProfileIsOwner:
+      first !== undefined && ownerName(first.username) === own,
+    firstTextProfileExists: text !== undefined,
+    firstTextProfileIsOwner:
+      text !== undefined && ownerName(text.username) === own,
+    firstTextProfileTextEqualsUsername:
+      text !== undefined && text.text === text.username,
+    profileLinks: profiles.length,
+    distinctProfileNames: new Set(
+      profiles.map((profile) => ownerName(profile.username)),
+    ).size,
+    firstTextProfileText: textClass(),
+    ownerTextLinkExists: ownerText !== undefined,
+    ownerTextLinkTextEqualsUsername:
+      ownerText !== undefined && ownerText.text === ownerText.username,
+    ownerTextLinkClass: textClassOf(ownerText),
+    profileLinksSingleSegmentNonAccount: profiles.filter((profile) =>
+      NON_ACCOUNT_SEGMENTS.has(profile.username.toLowerCase()),
+    ).length,
+  };
+}
 export interface PostProjection {
   kind: 'p' | 'reel';
   code: string;
   owner: string;
   ownerCount: number;
   ownerMatchesProfile: boolean;
+  /** IG-OWNER-DIAG-1: diagnostics only; absent in hand-built projections. */
+  ownerProfile?: OwnerProfileFacts;
   caption: string | null;
   captionComplete: boolean;
   createdAt: string | null;
@@ -754,6 +833,7 @@ export async function readPost(
     owner,
     ownerCount: names.size,
     ownerMatchesProfile,
+    ownerProfile: ownerProfileFacts(profiles, owner),
     caption: caption?.text.slice(0, 10000) ?? null,
     captionComplete: caption
       ? caption.complete && caption.text.length <= 10000

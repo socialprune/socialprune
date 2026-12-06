@@ -1818,6 +1818,10 @@ export async function runContextWithDependencies(
             stepReport.expansionClicks = read.expandClicks;
             stepReport.expansionScrolls = read.expansionScrolls;
             stepReport.ownerCount = read.post.ownerCount;
+            // IG-OWNER-DIAG-1: on every read post, owner results and
+            // confirmations alike; closed fields only.
+            if (read.post.ownerProfile)
+              stepReport.ownerProfile = read.post.ownerProfile;
             await answers.flush(deps.responseMs);
             // IMAGE-3: a video's poster only when its response body arrived;
             // a profile picture is never the post image.

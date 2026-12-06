@@ -285,6 +285,8 @@ export type Variant =
   | 'post-decoy'
   | 'post-decoy-foreign'
   | 'owner-first-profile'
+  // IG-OWNER-DIAG-1: the header's owner link text is a display name.
+  | 'owner-display-name'
   // B2.2: one consistent other post account, as after a rename.
   | 'renamed'
   | 'same-owner-links'

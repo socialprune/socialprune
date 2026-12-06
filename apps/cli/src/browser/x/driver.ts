@@ -575,8 +575,18 @@ export async function pageDriver(options: {
     async owner(id) {
       const { current, state } = await openStatus(id);
       if (state === 'gone') return { state };
+      // X-NEIGHBOUR-1: the author link is read settled, as the focal read
+      // in state() is.
       const author = authorFromHref(
-        await xSelectors.focalLink(current, id),
+        await Promise.race([
+          xSelectors.settledFocalLink(
+            current,
+            id,
+            options.statusRenderMs ?? options.responseTimeoutMs,
+            options.focalSettleMs,
+          ),
+          rateStop,
+        ]),
         id,
       );
       return { state, author };

@@ -56,7 +56,11 @@ export type Variant =
   // conversation) before X's answer arrives; the answer names the post.
   | 'nav-after'
   // X-REPOST-1 REV1: a repost page whose video is credited to another account.
-  | 'video-credit';
+  | 'video-credit'
+  // X-NEIGHBOUR-1: a reply page with the parent first and the own reply
+  // after 800 ms, or never.
+  | 'parent-first'
+  | 'never-focal';
 export async function fakeX(port = TEST_PORTS.x) {
   // X-API-1: the same server under a second host name, as api.x.com.
   const apiOrigin = `http://localhost:${port}`;
@@ -357,12 +361,23 @@ export async function fakeX(port = TEST_PORTS.x) {
             variant === 'rebuild-twice' || variant === 'rebuild-remount'
               ? `<article id="rebuild"><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><div>Generated post ${id}</div></article>`
               : ''
+          }${
+            // X-NEIGHBOUR-1 (X-READ-11): a reply's page shows the parent
+            // post by another author first; the own reply follows later, or
+            // never.
+            variant === 'parent-first' || variant === 'never-focal'
+              ? `<article><a href="/generated_other">Generated other</a><a href="/generated_other/status/9${id}">Dec 1</a><a href="/generated_other/status/9${id}/analytics">Views</a><div>Generated parent post</div></article>`
+              : ''
           }<div id="later"><article id="focalpost"><a href="/${handle}">Generated account</a><a href="/${handle}/status/${pageId}">Jan 1, 2020</a><a href="/${handle}/status/${pageId}/analytics">Views</a><div>Generated post ${id}</div>${buttons}</article></div></main>${
             variant === 'rebuild-twice'
               ? "<script>setTimeout(()=>document.getElementById('rebuild').remove(),1000)</script>"
               : variant === 'rebuild-remount'
                 ? "<script>const focalpost=document.getElementById('focalpost');setTimeout(()=>{document.getElementById('rebuild').remove();focalpost.remove()},300);setTimeout(()=>document.getElementById('later').appendChild(focalpost),1000)</script>"
-                : ''
+                : variant === 'parent-first'
+                  ? "<script>const focalpost=document.getElementById('focalpost');focalpost.remove();setTimeout(()=>document.getElementById('later').appendChild(focalpost),800)</script>"
+                  : variant === 'never-focal'
+                    ? "<script>document.getElementById('focalpost').remove()</script>"
+                    : ''
           }`
         : `<article data-testid="tweet"><a href="/${handle}/status/${pageId}"><time>2020-01-01</time></a><p data-testid="tweetText">Generated post ${id}</p>${buttons}</article>`;
     const menu = newMarkup

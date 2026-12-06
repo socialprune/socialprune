@@ -50,6 +50,8 @@ let openHarness: { close(): Promise<void> } | null = null;
 async function harness(
   ids: readonly string[] = ['1001', '1002', '1003', '1004'],
   missingAccount = false,
+  // X-NEIGHBOUR-1: extra ids the person kept, older than every row.
+  keep: readonly string[] = [],
 ) {
   if (openHarness) await openHarness.close().catch(() => undefined);
   const directory = await mkdtemp(join(tmpdir(), 'socialprune-fake-x-'));
@@ -71,7 +73,7 @@ async function harness(
     ),
     'Generated contents that must never be read',
   );
-  const workspace = fixtureWorkspace(ids);
+  const workspace = fixtureWorkspace(ids, keep);
   if (missingAccount) {
     const expected = JSON.parse(
       await readFile(
@@ -2955,6 +2957,83 @@ test('X-OHNEKLICK-1 a canary still present after its confirmed deletion stops th
     expect(await h.structureReport(run.runId)).toMatchObject({
       stop: { code: 'X_CANARY_CHECK_FAILED', reason: 'canary-present' },
     });
+  } finally {
+    await h.close();
+  }
+});
+// X-NEIGHBOUR-1 (run 00cb5d0a): a neighbour reply's page still rendering
+// the conversation stopped the run focal-count before the undo canary.
+test('X-NEIGHBOUR-1 a neighbour reply whose own article appears after its parent passes after the settle', async () => {
+  const h = await harness(['1001', '1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1005', 'parent-first');
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 2, endReason: 'done' });
+    const run = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+      canaryChecks: { neighbours: number; result: string }[];
+    };
+    expect(run.canaryChecks.map((c) => [c.neighbours, c.result])).toEqual([
+      [1, 'passed'],
+      [1, 'passed'],
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+test('X-NEIGHBOUR-1 a neighbour page that never shows its post is left out, the other is kept and the run goes on', async () => {
+  const h = await harness(['1001', '1004', '1005', '1007'], false, ['1007']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1007', 'never-focal');
+  try {
+    expect(await h.launch()).toMatchObject({ completed: 2, endReason: 'done' });
+    const run = (await h.store.browserJournal()).runs.at(-1)! as unknown as {
+      canaryChecks: {
+        action: string;
+        neighbours: number;
+        neighboursTried: number;
+        neighboursDropped: number;
+        result: string;
+      }[];
+    };
+    expect(
+      run.canaryChecks.map((c) => [
+        c.action,
+        c.neighboursTried,
+        c.neighboursDropped,
+        c.result,
+      ]),
+    ).toEqual([
+      ['delete-post', 2, 1, 'passed'],
+      ['undo-repost', 2, 1, 'passed'],
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+test('X-NEIGHBOUR-1 the only neighbour unreadable stops focal-count before the canary, with nothing sent', async () => {
+  const h = await harness(['1001', '1004', '1005']);
+  h.virtualWaits();
+  h.setOrder(generatedOrder);
+  fake.setNewMarkup(true);
+  fake.setLanguage(true);
+  fake.variants.set('1005', 'never-focal');
+  try {
+    await expect(h.launch()).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'focal-count',
+    });
+    expect(
+      fake.requests.filter(
+        (r) => r.method === 'POST' && r.path.includes('/graphql/'),
+      ),
+    ).toHaveLength(0);
+    expect((await h.store.browserJournal()).attempts).toEqual([]);
   } finally {
     await h.close();
   }

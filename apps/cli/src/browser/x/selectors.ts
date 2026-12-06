@@ -5,6 +5,7 @@ import {
   accountFromProfileLinks,
   confirmationText,
   confirmed,
+  FOCAL_SETTLE_MS,
   focalDecision,
   GONE_SETTLE_MS,
   GONE_TEXT,
@@ -404,6 +405,58 @@ export const xSelectors = {
     const timed = links.filter({ has: page.locator('time') });
     const link = (await timed.count()) === 1 ? timed : links;
     return (await link.count()) === 1 ? link.getAttribute('href') : null;
+  },
+  /**
+   * X-NEIGHBOUR-1 (run 00cb5d0a): owner() read focalLink once after the
+   * settled state() read, and X was still rebuilding the conversation, so
+   * focal() threw focal-count. The link counts only when two reads stepMs
+   * apart give the same href; a focal-count, focal-time or hidden read is
+   * read again until the bound (counted from this call), then its reason
+   * stops. Markers stop at once (check).
+   */
+  async settledFocalLink(
+    page: Page,
+    id: string,
+    boundMs: number,
+    stepMs = FOCAL_SETTLE_MS,
+  ): Promise<string | null> {
+    const started = Date.now();
+    type Read =
+      | { ok: true; href: string | null }
+      | { ok: false; reason: 'focal-count' | 'focal-time' | 'hidden' };
+    let previous: Read | undefined,
+      overran = false;
+    for (;;) {
+      await this.check(page);
+      let current: Read;
+      try {
+        current = { ok: true, href: await this.focalLink(page, id) };
+      } catch (error) {
+        if (
+          error instanceof CliError &&
+          error.code === 'PLATFORM_CHECK' &&
+          (error.reason === 'focal-count' ||
+            error.reason === 'focal-time' ||
+            error.reason === 'hidden')
+        )
+          current = { ok: false, reason: error.reason };
+        else throw error;
+      }
+      if (previous?.ok && current.ok && previous.href === current.href)
+        return current.href;
+      previous = current;
+      if (Date.now() - started + stepMs > boundMs) {
+        if (current.ok && !overran) overran = true;
+        else
+          throw new CliError(
+            'PLATFORM_CHECK',
+            undefined,
+            undefined,
+            current.ok ? 'focal-count' : current.reason,
+          );
+      }
+      await page.waitForTimeout(stepMs);
+    }
   },
   /** X-UMBAU-1: the focal post's repost state, old testids or new labels. */
   async repostState(page: Page, id: string) {

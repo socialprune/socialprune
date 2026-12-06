@@ -85,12 +85,20 @@ export const FIXTURE = {
 
 export function fixtureWorkspace(
   ids: readonly string[] = FIXTURE.rows.map((row) => row.id),
+  // X-NEIGHBOUR-1: extra ids kept by the person, created before every row,
+  // so a canary can have an older own neighbour too.
+  keep: readonly string[] = [],
 ): WorkspaceV2 {
   const chosen = [
     ...FIXTURE.rows.filter((row) => ids.includes(row.id)),
     ...ids
       .filter((id) => !FIXTURE.rows.some((row) => row.id === id))
-      .map((id) => ({ ...FIXTURE.rows[0], id, text: `Generated post ${id}` })),
+      .map((id) => ({
+        ...FIXTURE.rows[0],
+        id,
+        text: `Generated post ${id}`,
+        ...(keep.includes(id) ? { decision: 'keep' as const } : {}),
+      })),
   ];
   const base = createWorkspace({
     id: 'fixture-workspace',
@@ -103,7 +111,9 @@ export function fixtureWorkspace(
     account: { ...FIXTURE.account },
     kind: row.kind,
     text: row.text,
-    createdAt: new Date(Date.UTC(2020, 0, index + 1, 12)).toISOString(),
+    createdAt: new Date(
+      Date.UTC(keep.includes(row.id) ? 2019 : 2020, 0, index + 1, 12),
+    ).toISOString(),
     engagement: { likes: 0, reposts: 0 },
     reference: {
       replyToId: null,

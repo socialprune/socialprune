@@ -49,12 +49,13 @@ import {
 import {
   CanaryCheckFailed,
   canaryVerdict,
-  neighbourBeforeReason,
+  keptNeighbours,
   pickNeighbours,
 } from './x/delete-order.ts';
 import type {
   CanaryRead,
   DeleteOrder,
+  NeighbourBefore,
   NeighbourRead,
 } from './x/delete-order.ts';
 
@@ -787,7 +788,7 @@ export async function runWithDependencies(
               });
           return list;
         });
-        const kept: { id: string; before: NeighbourRead }[] = [];
+        const reads: { id: string; before: NeighbourBefore }[] = [];
         neighboursTried = 0;
         for (const item of pickNeighbours(
           row.item,
@@ -795,11 +796,27 @@ export async function runWithDependencies(
           new Set([...planned, ...touched]),
         )) {
           neighboursTried++;
-          const before = await readOwner(item.id);
-          // A neighbour that is not the account's own visible post is left out.
-          if (!neighbourBeforeReason(before, options.plan.handle))
-            kept.push({ id: item.id, before });
+          let before: NeighbourBefore;
+          try {
+            before = await readOwner(item.id);
+          } catch (error) {
+            // X-NEIGHBOUR-1: a page whose focal post stays unreadable after
+            // the settle is left out like another author's; every other
+            // stop is unchanged.
+            if (
+              error instanceof CliError &&
+              error.code === 'PLATFORM_CHECK' &&
+              (error.reason === 'focal-count' || error.reason === 'focal-time')
+            )
+              before = { state: 'unreadable', reason: error.reason };
+            else throw error;
+          }
+          reads.push({ id: item.id, before });
         }
+        // A neighbour that is not the account's own visible post is left out.
+        const { kept, stop } = keptNeighbours(reads, options.plan.handle);
+        if (stop)
+          throw new CliError('PLATFORM_CHECK', undefined, undefined, stop);
         return kept;
       };
       const automaticCheck = async (

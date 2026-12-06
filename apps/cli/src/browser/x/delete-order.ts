@@ -164,6 +164,34 @@ export function canaryVerdict(input: {
   }
   return null;
 }
+/**
+ * X-NEIGHBOUR-1: a neighbour's BEFORE read, which may also be a page whose
+ * focal post stayed unreadable after the settle (focal-count or focal-time).
+ */
+export type NeighbourBefore =
+  NeighbourRead | { state: 'unreadable'; reason: 'focal-count' | 'focal-time' };
+/**
+ * X-NEIGHBOUR-1: which neighbours the check keeps. A neighbour that is gone,
+ * by another author or unreadable before the canary is left out; when an
+ * unreadable one was left out and none is kept, the run stops with that
+ * reason, as it did before. Without an unreadable neighbour the result is
+ * the former rule's.
+ */
+export function keptNeighbours<T extends string>(
+  reads: readonly { id: T; before: NeighbourBefore }[],
+  handle: string,
+): {
+  kept: { id: T; before: NeighbourRead }[];
+  stop: 'focal-count' | 'focal-time' | null;
+} {
+  const kept: { id: T; before: NeighbourRead }[] = [];
+  let unreadable: 'focal-count' | 'focal-time' | null = null;
+  for (const { id, before } of reads) {
+    if (before.state === 'unreadable') unreadable = before.reason;
+    else if (!neighbourBeforeReason(before, handle)) kept.push({ id, before });
+  }
+  return { kept, stop: unreadable && kept.length === 0 ? unreadable : null };
+}
 /** A neighbour must be present and by the account before the canary runs. */
 export function neighbourBeforeReason(
   read: NeighbourRead,

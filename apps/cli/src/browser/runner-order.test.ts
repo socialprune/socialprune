@@ -36,7 +36,11 @@ type Fault =
   | 'repost-on'
   | 'repost-gone'
   | 'repost-unknown'
-  | 'login-on-check';
+  | 'login-on-check'
+  // X-NEIGHBOUR-1: the neighbour's focal post stays unreadable after the
+  // settle, before the canary or after it.
+  | 'neighbour-unreadable-before'
+  | 'neighbour-unreadable-after';
 async function harness(fault: Fault = 'none', minimizedBefore?: string) {
   const directory = await mkdtemp(join(tmpdir(), 'sp-x-ohneklick-'));
   const store = await SQLiteStore.open(join(directory, 'socialprune.sqlite'), {
@@ -147,6 +151,18 @@ async function harness(fault: Fault = 'none', minimizedBefore?: string) {
               calls.push(`owner:${id}`);
               pageTimes.push(now);
               const after = deleted.size > 0;
+              if (
+                (!after && fault === 'neighbour-unreadable-before') ||
+                (after && fault === 'neighbour-unreadable-after')
+              )
+                return Promise.reject(
+                  new CliError(
+                    'PLATFORM_CHECK',
+                    undefined,
+                    undefined,
+                    'focal-count',
+                  ),
+                );
               if (after && fault === 'neighbour-gone')
                 return Promise.resolve({ state: 'gone' as const });
               return Promise.resolve({
@@ -324,6 +340,35 @@ test('X-OHNEKLICK-1 a sign-in page during the check keeps the existing platform 
     });
     expect(h.calls.filter((c) => c.startsWith('delete:'))).toHaveLength(1);
     expect(h.notices).toContain('Stop detail: marker-login\n');
+  } finally {
+    await h.close();
+  }
+});
+test('X-NEIGHBOUR-1 the only neighbour unreadable before the canary stops focal-count before anything is sent', async () => {
+  const h = await harness('neighbour-unreadable-before');
+  try {
+    await expect(h.run(true)).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'focal-count',
+    });
+    expect(h.calls).toEqual(['owner:1005']);
+    expect((await h.store.browserJournal()).attempts).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+test('X-NEIGHBOUR-1 a kept neighbour unreadable after the canary still stops the run, unchanged', async () => {
+  const h = await harness('neighbour-unreadable-after');
+  try {
+    await expect(h.run(true)).rejects.toMatchObject({
+      code: 'PLATFORM_CHECK',
+      reason: 'focal-count',
+    });
+    // The delete-post canary ran; nothing after the failed after-read.
+    expect(h.calls.filter((c) => c.startsWith('delete:'))).toEqual([
+      'delete:1001',
+    ]);
+    expect(h.calls.at(-1)).toBe('owner:1005');
   } finally {
     await h.close();
   }

@@ -138,10 +138,6 @@ for (const [width, lang, theme, forcedColors] of [
       await expect(button).toBeInViewport({ ratio: 1 });
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
-    await page.mouse.move(0, 0);
-    await page.screenshot({
-      path: testInfo.outputPath(`preview-${width}.png`),
-    });
     await summary.focus();
     await page.keyboard.press('Enter');
     await expect(dialog.locator('ol li')).toContainText([
@@ -157,8 +153,20 @@ for (const [width, lang, theme, forcedColors] of [
       Math.abs((await notice.boundingBox())!.y - box.y),
     ).toBeLessThanOrEqual(1);
     await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
+    // Playwright inserts a temporary style during a WebKit screenshot. Audit
+    // the whole interaction first, then capture the same preview reopened.
+    await trigger.click();
+    await expect(title).toBeFocused();
+    await expect(counts).toHaveText(['1', '2', '2']);
+    await expect(dialog.locator('details')).not.toHaveAttribute('open', '');
+    await expect(buttons.first()).toBeEnabled();
+    await page.mouse.move(0, 0);
     await audit.assert();
+    await page.screenshot({
+      path: testInfo.outputPath(`preview-${width}.png`),
+    });
   });
 }
 

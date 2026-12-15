@@ -130,7 +130,11 @@ test('all six real-service tabs, local decision states and counted human plan un
     .getByRole('button', { name: 'Mark 1 entry for deletion', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('The 3 under Unclear stay as they are.');
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(
+    'Not included',
+  );
+  await expect(dialog.locator('dl dt').last()).toHaveText('Unclear');
+  await expect(dialog.locator('dl dd').last()).toHaveText('3');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page
     .getByRole('button', { name: 'Mark 1 entry for deletion', exact: true })
@@ -455,12 +459,19 @@ test('a second page makes the plan stale; the changed preview requires another h
     second.getByRole('feed').locator('article[data-card-id="x:feed-1"]'),
   ).toHaveAttribute('data-decision', 'keep');
   await second.evaluate(() => window.workspace.flushCommands());
+  await dialog.locator('summary').click();
+  await dialog.locator('[class*="previewBody"]').evaluate((body) => {
+    body.scrollTop = body.scrollHeight;
+  });
   await dialog
     .getByRole('button', { name: 'Mark 3 entries', exact: true })
     .click();
   await expect(dialog.getByRole('status')).toContainText(
     'New suggestions or changes arrived',
   );
+  await expect(dialog.getByRole('status')).toBeInViewport({ ratio: 1 });
+  await expect(dialog.locator('details')).not.toHaveAttribute('open', '');
+  await expect(dialog.locator('dl dd')).toHaveText(['1', '2', '2']);
   await expect(
     dialog.getByRole('button', { name: 'Mark 2 entries', exact: true }),
   ).toBeEnabled();
@@ -518,9 +529,11 @@ test('new workspace first start and Instagram plan use the real shared settings 
   await page
     .getByRole('button', { name: 'Mark 2 entries for deletion', exact: true })
     .click();
-  await expect(page.getByRole('dialog')).toContainText(
+  const notice = page.getByRole('dialog').locator('[data-preview-notice]');
+  await expect(notice).toContainText(
     'You delete them afterwards with the click list.',
   );
+  await expect(notice).toBeInViewport({ ratio: 1 });
 });
 
 test('feed undo and keyboard-only final mark retain human decisions in German dark at 320 px', async ({

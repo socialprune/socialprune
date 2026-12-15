@@ -307,9 +307,9 @@ describe('presentational feed', () => {
     expect(render(<ReviewFeed {...props} laterExcluded={false} />)).toContain(
       'The preview shows whether Later is included',
     );
-    expect(catalogs.en['markPreview.unclear']).toContain('stay as they are');
-    expect(catalogs.de['markPreview.unclear']).toContain(
-      'bleiben, wie sie sind',
+    expect(catalogs.en['markPreview.unclearIncluded']).toContain('Later rule');
+    expect(catalogs.de['markPreview.unclearIncluded']).toContain(
+      'Später-Regel',
     );
   });
 });

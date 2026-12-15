@@ -28,10 +28,11 @@ for (const lang of ['de', 'en'])
         await restoreLiveFeed(page);
         await page.locator('footer button').click();
         const dialog = page.getByRole('dialog');
-        await expect(dialog.getByRole('heading')).toContainText(
+        const title = dialog.getByRole('heading', { level: 2 });
+        await expect(title).toContainText(
           lang === 'de' ? '3 Einträge' : '3 entries',
         );
-        await expect(dialog.getByRole('heading')).toBeFocused();
+        await expect(title).toBeFocused();
         const boxes = await dialog.evaluate((node) => {
           const heading = node.querySelector('h2')!.getBoundingClientRect();
           const popup = node.getBoundingClientRect();

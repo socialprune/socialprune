@@ -112,8 +112,8 @@ test.each([
       for (const identity of FORBIDDEN_IDENTITIES)
         expect(JSON.stringify(report).toLowerCase()).not.toContain(identity);
       expect(report.files.map(({ pattern }) => pattern)).toEqual([
+        '<root>/<segment>/<root>/likes/liked_posts.json',
         '<root>/comments/posts.json',
-        '<root>/nested/<root>/likes/liked_posts.json',
       ]);
       for (const file of report.files)
         expect(file.paths).toContainEqual({
@@ -162,7 +162,7 @@ test.each([
         for (const identity of FORBIDDEN_IDENTITIES)
           expect(JSON.stringify(report).toLowerCase()).not.toContain(identity);
         expect(report.files.map(({ pattern }) => pattern)).toEqual([
-          '<root>/nested/<root>/likes/liked_posts.json',
+          '<root>/<segment>/<root>/likes/liked_posts.json',
           'data/tweets.js',
         ]);
         expect(
@@ -225,7 +225,7 @@ test.each([
           });
         else
           expect(report.files[0]?.pattern).toBe(
-            '<root>/nested/<root>/likes/liked_posts.json',
+            '<root>/<segment>/<root>/likes/liked_posts.json',
           );
       } finally {
         await archive.close();
@@ -241,7 +241,7 @@ test.each([
       try {
         const report = await describeStructure(nested);
         expect(report.files[0]?.pattern).toBe(
-          '<root>/nested/<root>/likes/liked_posts.json',
+          '<root>/<segment>/<root>/likes/liked_posts.json',
         );
         for (const identity of FORBIDDEN_IDENTITIES)
           expect(JSON.stringify(report).toLowerCase()).not.toContain(identity);
@@ -254,7 +254,7 @@ test.each([
   },
 );
 
-test('a duplicate-looking ZIP name with extra text remains an unknown name, not an inferred account', async () => {
+test('a renamed ZIP needs no inferred account to mask its plain keys', async () => {
   const name = 'instagram-rev_handle-2026-01-02-zz9q (1) extra.zip';
   const root = await mkdtemp(join(tmpdir(), 'socialprune-extra-export-name-'));
   try {
@@ -273,13 +273,11 @@ test('a duplicate-looking ZIP name with extra text remains an unknown name, not 
       expect(archive.archives).toEqual([name]);
       const report = await describeStructure(archive);
       expect(report.files[0]?.pattern).toBe('comments/posts.json');
-      // No recognised account identity is available. The documented unknown
-      // plain-key residual remains visible instead of broadening the pattern.
       expect(report.files[0]?.paths).toContainEqual({
-        path: '$.rev_handle',
+        path: '$.<key>',
         types: ['string'],
       });
-      expect(JSON.stringify(report)).toContain('rev_handle');
+      expect(JSON.stringify(report)).not.toContain('rev_handle');
       expect(JSON.stringify(report)).not.toContain('zz9q');
     } finally {
       await archive.close();

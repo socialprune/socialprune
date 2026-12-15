@@ -9,7 +9,7 @@ import type {
 } from '../cli/context.ts';
 
 export const reportNotice =
-  'Key names are shown as they appear in the export. Check the report before you share it.';
+  'Unknown names are masked. Check the report before you share it.';
 
 export async function structureHandler(
   paths: readonly string[],

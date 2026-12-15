@@ -312,7 +312,7 @@ The rules editor is a separate section with an explicit local explanation. It su
 
 ### Final-mark preview
 
-The Base UI dialog shows the account, exact count, selected criteria and level, held and kept exclusions, unclear exclusions, source counts, the local-only notice and a collapsible sample. Confirmation repeats the count. Loading or preparation failure disables confirmation. A changed preview displays a visible status and uses replacement values from its owner. Expiry, frozen IDs and store verification are later wiring. Escape closes the dialog, focus is trapped and returns to the opener.
+The Base UI dialog shows the account, exact count, selected criteria and level, source counts and a collapsible sample. Under **Not included** (**Nicht dabei**) it lists the enabled keep rules and aligns the counts for held, kept and unclear entries. The platform notice sits above the buttons, outside the scrolling terms, so opening the sample leaves the notice and actions in place ([D2 A, 2026-12-15](../research/design-skill.md)). Confirmation repeats the count. Loading or preparation failure disables confirmation. A changed preview closes the old sample, shows a status and requires a fresh confirmation. Escape closes the dialog, focus is trapped and returns to the opener.
 
 ### Isolated design sheet and evidence
 

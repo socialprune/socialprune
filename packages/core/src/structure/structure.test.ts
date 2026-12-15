@@ -92,22 +92,23 @@ test('structure output contains no planted leaf values or identifier-like keys, 
 test('object maps collapse above 50 distinct keys including already observed children', async () => {
   const object = Object.fromEntries(
     Array.from({ length: 51 }, (_, i) => [
-      `key_${i}`,
-      { leaf: 'not reported' },
+      i === 0 ? 'archiveInfo' : `key_${i}`,
+      { generationDate: 'not reported' },
     ]),
   );
   const archive = createMemoryArchive('demo', {
-    'map.json': JSON.stringify(object),
+    'manifest.js': `window.__THAR_CONFIG = ${JSON.stringify(object)}`,
     'broken.js': 'const leaked = SECRET_PLANTED_ERROR;',
   });
   const report = await describeStructure(archive);
   const serialized = JSON.stringify(report);
-  expect(serialized).not.toContain('key_0');
+  expect(serialized).not.toContain('archiveInfo');
+  expect(serialized).not.toContain('generationDate');
   expect(serialized).not.toContain('key_50');
-  expect(serialized).toContain('$.<key>.leaf');
+  expect(serialized).toContain('$.<key>.<key>');
   expect(serialized).not.toContain('SECRET_PLANTED_ERROR');
   expect(
-    report.files.find(({ pattern }) => pattern === 'broken.js'),
+    report.files.find(({ pattern }) => pattern === '<file>.js'),
   ).toMatchObject({ unparsed: 1, errors: ['JsonFormatError'], paths: [] });
   await archive.close();
 });
@@ -117,12 +118,14 @@ test('structure reports deterministic types for all JSON values and cancellation
     'a.json': '{"a":1}',
   });
   const report = await describeStructure(archive);
-  expect(report.files.map(({ pattern }) => pattern)).toEqual([
-    'a.json',
-    'z.json',
-  ]);
+  expect(report.files).toHaveLength(1);
+  expect(report.files[0]).toMatchObject({
+    pattern: '<file>.json',
+    count: 2,
+    parsed: 2,
+  });
   expect(
-    report.files[1]?.paths.find(({ path }) => path === '$[]')?.types,
+    report.files[0]?.paths.find(({ path }) => path === '$[]')?.types,
   ).toEqual(['array', 'boolean', 'null', 'number', 'object', 'string']);
   const controller = new AbortController();
   controller.abort();
@@ -528,8 +531,9 @@ test('object assignments expose only masked key paths and types without object l
     const serialized = JSON.stringify(report);
     for (const leaf of leafValues(object))
       expect(serialized).not.toContain(leaf);
-    expect(serialized).toContain('$.<key>.text');
-    expect(serialized).toContain('$.map.<key>');
+    expect(serialized).toContain('$.<key>.<key>');
+    expect(serialized).not.toContain('$.map');
+    expect(serialized).not.toContain('$.<key>.text');
     expect(serialized).not.toContain('@private-key');
     expect(serialized).not.toContain('key_50');
   } finally {
@@ -550,13 +554,17 @@ test('object-assignment trailing code and executable expressions stay unparsed a
   });
   try {
     const report = await describeStructure(archive);
-    for (const file of report.files)
-      expect(file).toMatchObject({
+    expect(report.files).toEqual([
+      {
+        pattern: '<file>.js',
+        count: 5,
         parsed: 0,
-        unparsed: 1,
+        unparsed: 5,
+        assignments: [],
         errors: ['JsonFormatError'],
         paths: [],
-      });
+      },
+    ]);
     expect(JSON.stringify(report)).not.toContain('OBJECT_LEAF');
     expect(planted.__pwned).toBeUndefined();
   } finally {
@@ -827,7 +835,7 @@ test('path masking also applies to other-file directory names', async () => {
 });
 
 test.each(['', 'Downloads/'])(
-  'reviewer sibling shape %s hides input identities and normalizes keys',
+  'reviewer sibling shape %s hides input identities including short digit runs',
   async (prefix) => {
     const folder = 'instagram-rev_handle-2026-01-02-zz9q';
     const archive = createMemoryArchive('parent', {
@@ -855,10 +863,7 @@ test.each(['', 'Downloads/'])(
       ])
         expect(serialized).not.toContain(forbidden.toLowerCase());
       expect(report.files[0]?.pattern).toBe('<root>/comments/posts.json');
-      expect(report.files[0]?.paths).toContainEqual({
-        path: '$.userN',
-        types: ['boolean'],
-      });
+      expect(serialized).not.toContain('usern');
       expect(report.files[0]?.paths).toContainEqual({
         path: '$.<key>',
         types: ['boolean', 'null', 'string'],
@@ -934,7 +939,7 @@ test.each(['json', 'js', 'object-js'])(
       ])
         expect(serialized).not.toContain(forbidden.toLowerCase());
       expect(serialized).toContain('<key>');
-      expect(serialized).toContain('usern');
+      expect(serialized).not.toContain('usern');
     } finally {
       await archive.close();
     }
@@ -1089,6 +1094,20 @@ test.skipIf(variants.length === 0)(
           (name) => identifyingArchiveTokens(name).length > 0,
         ),
       ]);
+      // These third parties are keys, not account metadata or leaf values.
+      // Check the unmodified output at all three levels, including the whole
+      // platform folder, before masking input keys for the separate leaf test.
+      if (variant.label === 'instagram/no-match') {
+        for (const name of [
+          'riverotter',
+          'mint_owl',
+          'violet.lark',
+          'fern_folder',
+          'fern_file',
+          'unrelated-synthetic-archive',
+        ])
+          forbidden.add(name);
+      }
       let dataFileCount = 0;
       let leafCount = 0;
       let cleanWithoutScalars = true;

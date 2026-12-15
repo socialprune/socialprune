@@ -7,7 +7,7 @@ import { writeZipFile } from '../../../tools/fixture-gen/src/shared/zip.ts';
 import { expect, test } from 'vitest';
 const cli = fileURLToPath(new URL('./main.ts', import.meta.url));
 const notice =
-  'Key names are shown as they appear in the export. Check the report before you share it.';
+  'Unknown names are masked. Check the report before you share it.';
 test('CLI structure inspects a generated ZIP and reports no planted leaf values', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'socialprune-cli-'));
   const planted = 'PLANTED_CLI_VALUE_NEVER_SHOWN';
@@ -17,6 +17,10 @@ test('CLI structure inspects a generated ZIP and reports no planted leaf values'
       {
         path: 'posts.json',
         content: JSON.stringify([{ text: planted, number: 987654321 }]),
+      },
+      {
+        path: 'incoming/cedar_folder/map.json',
+        content: '{"cedarowl":true,"synth_heron":null}',
       },
     ]);
     const result = spawnSync(
@@ -48,6 +52,13 @@ test('CLI structure inspects a generated ZIP and reports no planted leaf values'
     });
     expect(human.status).toBe(0);
     expect(human.stdout).toContain('$[].text: string');
+    for (const output of [result, human]) {
+      expect(output.stdout + output.stderr).not.toMatch(
+        /cedar_folder|cedarowl|synth_heron/,
+      );
+      expect(output.stdout).toContain('$.<key>');
+    }
+    expect(human.stdout).toContain('$.<key>: boolean | null');
     expect(human.stdout).not.toContain(notice);
     expect(human.stderr.trim()).toBe(notice);
     const help = spawnSync(process.execPath, [cli, '--help'], {

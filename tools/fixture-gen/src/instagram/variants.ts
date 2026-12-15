@@ -454,6 +454,11 @@ export const variants: Variant[] = [
         handle: null,
         files: [
           { path: 'notes.json', content: '{"note":"UNRELATED_ONLY_MARKER"}' },
+          {
+            path: 'incoming/fern_folder/fern_file.json',
+            content:
+              '{"riverotter":{"mint_owl":true},"violet.lark":{"mint_owl":17},"caption":null}\n',
+          },
           { path: 'comments.json', content: '{"media_comments": []}' },
         ],
       },

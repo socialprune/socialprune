@@ -1,8 +1,8 @@
 # Should SocialPrune carry a design skill?
 
-**Recommendation, 2026-12-15:** list `socialprune` as a candidate for Impeccable, but keep the program out of the repo. For the next design change, ask the maintainer to approve a comparison using the Workflow Lab's existing written guidance alongside the Fokus brief. No design skill was installed, activated or run for this assessment. Confidence is moderate: the comparison below is based on source and prior measurements, not a trial on this app.
+**Recommendation, 2026-12-15:** keep the existing Fokus controls and change the layout of the [marking preview](#the-same-preview-before-and-after). At 320 px the draft shows the full notice and the control for expanding the sample without scrolling. The maintainer chose a visual comparison only (C-2456 A). No design skill was installed, activated or copied into SocialPrune.
 
-Suggested candidate entry for Workflow Lab BL-0042.4, under `WPC-2026-09-27-PuppyPrep-impeccable-design-skill`: **`socialprune` (React, Phase 2b), candidate for review of the Fokus feed and counted preview using generated data. Local adoption pending [BL-003](../BACKLOG.md#bl-003-decide-on-a-design-skill-for-the-web-app).** The owner register itself has not changed.
+Suggested candidate entry for Workflow Lab BL-0042.4, under `WPC-2026-09-27-PuppyPrep-impeccable-design-skill`: **`socialprune` (React, Phase 2b), [BL-003](../BACKLOG.md#bl-003-decide-on-a-design-skill-for-the-web-app). Compared the Fokus marking preview on generated data using written design guidance only. No local skill adoption. Screens in `docs/research/design-skill.md`.** The owner register itself has not changed.
 
 ## The job a skill has to improve
 
@@ -21,8 +21,26 @@ The Workflow Lab's `docs/SHELL_MEASUREMENTS.md`, section “Impeccable design sk
 
 Sources inspected locally on 2026-12-15: SocialPrune `415a71e`, the Lab's candidate record, measurements and `impeccable` 4.4.0 `SKILL.md`, `reference/audit.md` and `reference/critique.md`. The two lighter alternatives come from catalog entries `F-02570000-0000-4000-8000-000000000146` (116 GitHub stars on December 13, push date, not a release) and `F-02570000-0000-4000-8000-000000000117` (568 gist stars on December 7). No live upstream, license or signature recheck. Popularity does not measure fit.
 
-## What would change the recommendation
+## The same preview before and after
 
-After approval, compare the same generated Instagram card and final preview with and without the written review. Hide which is which. Count the actions to keep an exception and open the preview. Ask the maintainer which version makes the excluded entries and remaining count clearer. Reject a change that shrinks the post image to a thumbnail, loses a [failed save](../../apps/web/e2e/fast-feed.spec.ts), adds a step or hides the count while terms scroll. Check German and English, light and dark, 320 and 1280 px, keyboard return, forced colors and reduced motion. Keep system fonts, local media, the network checks and the bounded card window. Screenshots cannot establish screen reader behavior or scroll performance.
+From the Suggested tab, keep the first of three suggestions, then open the preview. Two clicks in both versions. The same two posts remain in the preview. The rule holds one other post back, two have been kept and two are unclear. The test stops short of confirming. Opening the sample takes one more click.
 
-Reconsider a local copy only if the comparison shows a benefit that needs the full tool. That would require a separate decision, a pinned source and engine check, a fresh digest and signature check, and proof that no automatic download, paid path or export access can run. Record any approved adoption in `.kilo/WORKFLOW_BIBLE.md` section 6 and `THIRD_PARTY_NOTICES` as BL-003 requires. No UI, license or workflow change follows from this report.
+The draft applies Impeccable's written Operate guidance on familiar controls, type and restrained color. It keeps the title, system font, buttons and explicit confirmation. The No Slop UI review question from the December 13 catalog entry was whether you can tell what the click does without scrolling or changing the selection. The draft moves the sample up beside the criteria, lines up the three excluded counts under “Nicht dabei” and keeps the explanation of what happens on X beside the action. Both suggestions informed one draft, so the comparison cannot separate their effects.
+
+| Current | Draft |
+| --- | --- |
+| [![Desktop, 1280 × 800, current preview](design-skill/current-1280.png)](design-skill/current-1280.png) | [![Desktop, 1280 × 800, draft preview](design-skill/draft-1280.png)](design-skill/draft-1280.png) |
+| [![Phone, 390 × 844, current preview](design-skill/current-390.png)](design-skill/current-390.png) | [![Phone, 390 × 844, draft preview](design-skill/draft-390.png)](design-skill/draft-390.png) |
+| [![Narrow phone, 320 × 844, current preview cuts off the notice](design-skill/current-320.png)](design-skill/current-320.png) | [![Narrow phone, 320 × 844, draft shows the whole notice and sample control](design-skill/draft-320.png)](design-skill/draft-320.png) |
+
+At 1280 px the current dialog leaves 185 px between the bottom of the notice and the top of the red button. The draft leaves 16 px. At 390 px the gap drops from 81 to 12 px. Both versions already show everything needed at these widths. The difference is clearest in the last pair. In German at 320 px, the current notice cuts off after “Auf X wird dabei noch” and the sample control falls below the scroll area. The draft needs 8 px more height there, but both fit. The sample itself still starts closed.
+
+### How to check it
+
+Run `pnpm --filter @socialprune/web exec playwright test --config playwright.design-comparison.config.ts` with the project's installed Chromium. This opt-in [capture test](../../apps/web/scripts/design-comparison.spec.ts) refreshes the six PNGs here. It builds the Pages app, restores the [generated workspace](../../apps/web/e2e/feed-fixture.ts), opens the real [preview](../../apps/web/src/review/feed/MarkPreview.tsx) and takes the first picture. It then changes only the presentation in that same browser tab and takes the second picture before any scroll. The draft is outside the shipped app.
+
+On 2026-12-15, all four headless Chromium cases passed on Windows against the app at `d6e83e1`. The three pictured cases use German, light at 1280 and 390 px and dark at 320 px. At 320 px in English with forced colors, only the sample control started out of view in the original. The draft showed both. With reduced motion, the draft kept the heading, notice and mark button visible after opening the sample and scrolling. Escape returned focus to the trigger. Neither layout overflowed horizontally, both buttons were at least 44 px tall and the network check saw no request outside the local origin. All six images were inspected as well as the measurements ([LL-2026-10-007](../LESSONS_ARCHIVE.md)).
+
+This is a visual decision about one X preview. It does not measure preference, speed, screen reader behavior, other browsers, the Instagram card, multiple rules or an actual skill run. The wording “Durch diese Regel” fits this one-rule example only. A product version would need to handle multiple rules and changed previews without losing the account, counts or focus. No installation follows from this comparison.
+
+**Dennis, sollen wir „Nicht dabei“ und den Hinweis direkt über den Knöpfen übernehmen, damit du auch auf einem schmalen Handy ohne Scrollen siehst, wie viele Einträge ausgenommen sind und dass auf X noch nichts gelöscht wird?**

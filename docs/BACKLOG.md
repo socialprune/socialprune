@@ -26,7 +26,7 @@ Product phases, gates and spikes live in the maintainer's `PLAN.md`. This file h
 - **What:** decide whether `apps/web` gets the third-party design skill `impeccable` (pbakaus/impeccable), which another of the maintainer's repositories vendors and the maintainer's own benchmark is evaluating for UI work.
 - **Why deferred:** there is no UI yet, and the benchmark result that decides its portfolio placement was still open on 2026-10-06. Vendoring it now would add 56 files, a signed binary and its own license notice without a single UI task to use them.
 - **Trigger:** the start of Phase 2b (web app) or a published benchmark verdict, whichever comes first. If adopted, record it in `.kilo/WORKFLOW_BIBLE.md` section 6 and in `THIRD_PARTY_NOTICES`.
-- **Awaiting the maintainer, 2026-12-15:** [Design skill assessment](research/design-skill.md) compares the Workflow Lab result with the Fokus feed and proposes a candidate entry for the owner's BL-0042.4. The recommendation is to compare written guidance on generated screens before considering a local copy. No installation or adoption.
+- **Comparison, 2026-12-15 (C-2456 A):** the [design skill assessment](research/design-skill.md) compares the existing marking preview and a draft at three widths and proposes a candidate entry for the owner's BL-0042.4. No skill was installed or adopted. The draft is awaiting the maintainer's choice.
 
 ### BL-004: Third-party handles as plain keys in `structure` reports
 

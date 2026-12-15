@@ -94,7 +94,12 @@ export function FinalMarkFooter({
           marked ? controls.primary : `${controls.danger} ${styles.finalButton}`
         }
         disabled={disabled || count === 0}
-        onClick={onPreview}
+        onClick={(event) => {
+          // WebKit does not focus a clicked button. Give the preview dialog
+          // an opener to restore focus to when the person dismisses it.
+          if (!marked) event.currentTarget.focus({ preventScroll: true });
+          onPreview();
+        }}
         aria-describedby="feed-final-detail"
       >
         <Bookmark size={20} aria-hidden="true" />

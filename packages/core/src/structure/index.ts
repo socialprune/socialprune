@@ -6,6 +6,8 @@ import {
 } from '../archive/limits.ts';
 import { JsonCursor, JsonFormatError } from '../json/cursor.ts';
 import { parseJsonArrayStream } from '../json/index.ts';
+import { assignment, extensions, files as fileSchemas } from './vocabulary.ts';
+import type { Schema } from './vocabulary.ts';
 
 // Never-read export categories from .kilo/rules/protected-surface-boundary.md.
 // There is no option to disable this boundary.
@@ -71,53 +73,44 @@ function containsHandle(value: string, handles: readonly string[]): boolean {
   const lowercase = value.toLowerCase();
   return handles.some((handle) => lowercase.includes(handle));
 }
-function redactKey(key: string, handles: readonly string[]): string {
-  return /^\d+$/.test(key) ||
-    /\d{5,}/.test(key) ||
-    key.includes('@') ||
-    /^http/i.test(key) ||
-    key.length > 64 ||
-    containsHandle(key, handles)
-    ? '<key>'
-    : normalizeDigits(key);
+function reportDirectories(path: string, handles: readonly string[]): string[] {
+  const segments = path.split('/');
+  segments.pop();
+  const first = segments.findIndex((segment) =>
+    KNOWN_EXPORT_DATA_DIRECTORIES.includes(segment.toLowerCase()),
+  );
+  const start = first < 0 ? Math.min(1, segments.length) : first;
+  const result = start ? ['<root>'] : [];
+  for (const segment of segments.slice(start)) {
+    const name = segment.toLowerCase();
+    if (
+      INSTAGRAM_EXPORT_NAME.test(segment) ||
+      X_EXPORT_NAME.test(segment) ||
+      containsHandle(segment, handles)
+    )
+      result.push('<root>');
+    else if (
+      KNOWN_EXPORT_DATA_DIRECTORIES.includes(name) ||
+      ['js', 'tweets', 'likes', 'saved'].includes(name)
+    )
+      result.push(name);
+    else result.push('<segment>');
+  }
+  return result;
 }
-function normalizeDigits(value: string): string {
-  return value.replace(/\d+/g, 'N');
-}
-function redactPathSegment(
-  segment: string,
+function reportFilename(
+  path: string,
+  extension: 'json' | 'js',
   handles: readonly string[],
 ): string {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const normalized = name.toLowerCase().replace(/\d+/g, 'N');
   if (
-    INSTAGRAM_EXPORT_NAME.test(segment) ||
-    X_EXPORT_NAME.test(segment) ||
-    containsHandle(segment, handles)
+    (fileSchemas.has(normalized) || normalized === `N.${extension}`) &&
+    !containsHandle(name, handles)
   )
-    return '<root>';
-  if (segment.includes('@') || /^http/i.test(segment) || segment.length > 64)
-    return '<segment>';
-  // Normalize before reporting, including all-digit names and long ID runs.
-  return normalizeDigits(segment);
-}
-function reportPath(path: string, handles: readonly string[]): string[] {
-  const segments = path.split('/');
-  const firstDataDirectory = segments.findIndex(
-    (segment, index) =>
-      index < segments.length - 1 &&
-      KNOWN_EXPORT_DATA_DIRECTORIES.includes(segment.toLowerCase()),
-  );
-  if (firstDataDirectory > 0)
-    return [
-      '<root>',
-      ...segments
-        .slice(firstDataDirectory)
-        .map((segment) => redactPathSegment(segment, handles)),
-    ];
-  return segments.map((segment, index) =>
-    index === 0 && segments.length > 1 && firstDataDirectory < 0
-      ? '<root>'
-      : redactPathSegment(segment, handles),
-  );
+    return normalized;
+  return `<file>.${extension}`;
 }
 class Shape {
   readonly types = new Set<JsonType>();
@@ -126,15 +119,14 @@ class Shape {
   array?: Shape;
   map = false;
   private readonly handles: readonly string[];
-  constructor(handles: readonly string[] = []) {
+  private readonly schema: Schema | undefined;
+  constructor(handles: readonly string[], schema: Schema | undefined) {
     this.handles = handles;
+    this.schema = schema;
   }
   merge(other: Shape): void {
     for (const type of other.types) this.types.add(type);
-    if (other.array) {
-      this.array ??= new Shape(this.handles);
-      this.array.merge(other.array);
-    }
+    if (other.array) this.arrayChild().merge(other.array);
     if (other.map) this.collapse();
     if (!this.map) {
       for (const key of other.rawKeys) this.rawKeys.add(key);
@@ -144,7 +136,7 @@ class Shape {
   }
   private collapse(): void {
     if (this.map) return;
-    const combined = new Shape(this.handles);
+    const combined = new Shape(this.handles, undefined);
     for (const child of this.keys.values()) combined.merge(child);
     this.keys.clear();
     this.rawKeys.clear();
@@ -156,20 +148,22 @@ class Shape {
       this.rawKeys.add(raw);
       if (this.rawKeys.size > 50) this.collapse();
     }
-    const key = this.map ? '<key>' : redactKey(raw, this.handles);
-    return this.mergedChild(key);
+    return this.mergedChild(raw);
   }
   private mergedChild(raw: string): Shape {
-    const key = this.map ? '<key>' : raw;
+    // Apply the same rule on merge: collapsing a map loses the parent field
+    // that would have authorized its children's names.
+    const schema = this.map ? undefined : this.schema?.keys?.get(raw);
+    const key = schema && !containsHandle(raw, this.handles) ? raw : '<key>';
     let child = this.keys.get(key);
     if (!child) {
-      child = new Shape(this.handles);
+      child = new Shape(this.handles, key === '<key>' ? undefined : schema);
       this.keys.set(key, child);
     }
     return child;
   }
   arrayChild(): Shape {
-    this.array ??= new Shape(this.handles);
+    this.array ??= new Shape(this.handles, this.schema?.element);
     return this.array;
   }
   paths(path = '$'): { path: string; types: JsonType[] }[] {
@@ -362,18 +356,23 @@ export async function describeStructure(
       skippedPrivate++;
       continue;
     }
-    const extension = /\.([^./]+)$/.exec(entry.path)?.[1]?.toLowerCase() ?? '';
-    if (extension !== 'json' && extension !== 'js') {
-      const directory = entry.path.includes('/')
-        ? (reportPath(entry.path, handles)[0] ?? '<root>')
-        : '(root)';
+    const suffix = /\.([^./]+)$/.exec(entry.path)?.[1]?.toLowerCase() ?? '';
+    const directories = reportDirectories(entry.path, handles);
+    if (suffix !== 'json' && suffix !== 'js') {
+      const directory = directories[0] ?? '(root)';
+      const extension =
+        extensions.has(suffix) && !containsHandle(suffix, handles)
+          ? suffix
+          : '<extension>';
       const key = JSON.stringify([directory, extension]);
       const current = other.get(key) ?? { directory, extension, count: 0 };
       current.count++;
       other.set(key, current);
       continue;
     }
-    const pattern = reportPath(entry.path, handles).join('/');
+    const filename = reportFilename(entry.path, suffix, handles);
+    const schema = fileSchemas.get(filename);
+    const pattern = [...directories, filename].join('/');
     const group = files.get(pattern) ?? {
       report: {
         pattern,
@@ -384,23 +383,23 @@ export async function describeStructure(
         errors: [],
         paths: [],
       },
-      shape: new Shape(handles),
+      shape: new Shape(handles, schema),
     };
     files.set(pattern, group);
     group.report.count++;
     const cursor =
-      extension === 'json'
+      suffix === 'json'
         ? new JsonCursor(
             archive.streamText(entry, { signal: opts.signal }),
             opts.signal,
           )
         : undefined;
-    const shape = new Shape(handles);
+    const shape = new Shape(handles, schema);
     try {
-      if (extension === 'js') {
+      if (suffix === 'js') {
         let target: string | null;
         try {
-          const array = new Shape(handles);
+          const array = new Shape(handles, schema);
           array.types.add('array');
           const elementShape = array.arrayChild();
           const parsed = parseJsonArrayStream(
@@ -426,10 +425,7 @@ export async function describeStructure(
         }
         if (target)
           group.report.assignments.push(
-            target
-              .split('.')
-              .map((part) => redactKey(part, handles))
-              .join('.'),
+            containsHandle(target, handles) ? '<key>' : assignment(target),
           );
       } else if (cursor) {
         await value(cursor, shape, limits.maxElementBytes);

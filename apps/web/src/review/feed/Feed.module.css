@@ -311,10 +311,6 @@
   .suggestionDetails p {
     margin-block: var(--space-1);
   }
-  .ruleSummary {
-    font-size: var(--type-sm);
-    padding-left: var(--space-4);
-  }
   .windowButton {
     margin: var(--space-3);
     color: var(--color-action);
@@ -331,7 +327,6 @@
   .actions,
   .decision,
   .media,
-  .dialogHeading,
   .dialogActions {
     display: flex;
     align-items: center;
@@ -453,8 +448,7 @@
   .suggestionLine svg,
   .actions svg,
   .held svg,
-  .platformNotice svg,
-  .exclusions svg {
+  .platformNotice svg {
     flex: none;
   }
   .count {
@@ -1140,13 +1134,13 @@
     z-index: 10;
   }
   .dialog {
+    --preview-gutter: var(--space-5);
     position: fixed;
     inset: 50% auto auto 50%;
     transform: translate(-50%, -50%);
-    width: min(640px, calc(100% - var(--space-5)));
+    width: min(568px, calc(100% - var(--space-5)));
     max-height: calc(100dvh - var(--space-5));
-    height: min(680px, calc(100dvh - var(--space-5)));
-    overflow: clip;
+    overflow: auto;
     padding: 0;
     display: flex;
     flex-direction: column;
@@ -1154,17 +1148,11 @@
     border: var(--border-width) solid var(--color-divider);
     border-radius: var(--radius-panel);
     z-index: 11;
-    overflow-wrap: normal;
+    overflow-wrap: anywhere;
   }
   .dialogHeading {
-    align-items: flex-start;
     flex: none;
-    padding: var(--space-6) var(--space-6) 0;
-  }
-  .dialogHeading svg {
-    flex: none;
-    margin-top: var(--space-1);
-    color: var(--color-marked);
+    padding: var(--preview-gutter) var(--preview-gutter) 0;
   }
   .dialogHeading h2 {
     margin: 0;
@@ -1172,49 +1160,79 @@
     line-height: var(--line-xl);
   }
   .previewBody {
-    flex: 1;
-    min-height: 0;
+    flex: auto;
+    min-height: var(--target-size);
     overflow: auto;
-    padding: var(--space-6);
-    scrollbar-color: var(--color-boundary) var(--color-surface);
-  }
-  .previewBody > p {
+    padding: 0 var(--preview-gutter) var(--space-4);
     font-size: var(--type-sm);
     line-height: var(--line-sm);
+    scrollbar-color: var(--color-boundary) var(--color-surface);
   }
-  .exclusions,
-  .platformNotice {
-    display: flex;
-    gap: var(--space-3);
-    padding: var(--space-4) 0;
-    border-block: var(--border-width) solid var(--color-divider);
+  .previewAccount {
+    color: var(--color-text-secondary);
+    padding: var(--space-1) 0 var(--space-4);
+    margin-bottom: var(--space-4);
+    border-bottom: var(--border-width) solid var(--color-divider);
   }
-  .exclusions p {
+  .previewCriteria {
+    margin: 0;
+    font-size: var(--type-md);
+  }
+  .previewBody > .meta {
     margin: 0;
     font-size: var(--type-sm);
   }
-  .exclusions p + p {
-    margin-top: var(--space-2);
+  .exclusionTitle {
+    margin: 0 0 var(--space-2);
+    padding-top: var(--space-4);
+    border-top: var(--border-width) solid var(--color-divider);
+    font-size: var(--type-md);
+  }
+  .ruleSummary {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--color-text-secondary);
+  }
+  .exclusions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: var(--space-2);
+    margin: var(--space-2) 0 0;
+  }
+  .exclusions dd {
+    margin: 0;
+    text-align: end;
+    font-weight: var(--weight-heading);
+    font-variant-numeric: tabular-nums;
   }
   .platformNotice {
-    border: 0;
-    color: var(--color-text);
-    line-height: var(--line-sm);
+    display: flex;
+    flex: none;
     align-items: flex-start;
+    gap: var(--space-3);
+    margin: 0;
+    padding: var(--space-3) var(--preview-gutter);
+    border-top: var(--border-width) solid var(--color-divider);
+    background: var(--color-social-hint);
+    font-size: var(--type-sm);
+    line-height: var(--line-sm);
+  }
+  .platformNotice svg {
+    color: var(--color-action);
   }
   .sample {
-    font-size: var(--type-sm);
-    margin-block: var(--space-4);
+    margin-block: var(--space-1) var(--space-2);
   }
   .sample summary {
     cursor: pointer;
     min-height: var(--target-size);
     display: list-item;
-    padding-block: var(--space-2);
+    padding-block: var(--space-3);
+    color: var(--color-action);
+    font-weight: var(--weight-heading);
   }
   .sample ol {
-    max-height: 240px;
-    overflow: auto;
     padding-left: var(--space-5);
   }
   .sample li {
@@ -1232,9 +1250,7 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     flex: none;
-    margin-top: 0;
-    padding: var(--space-4) var(--space-6);
-    border-top: var(--border-width) solid var(--color-divider);
+    padding: var(--space-4) var(--preview-gutter);
     background: var(--color-surface);
   }
   .dialogActions > button {
@@ -1267,14 +1283,11 @@
       left: 16px;
       right: 16px;
     }
-    .previewBody {
-      padding: var(--space-5) var(--space-4);
-    }
-    .dialogHeading {
-      padding: var(--space-5) var(--space-4) 0;
+    .dialog {
+      --preview-gutter: var(--space-4);
     }
     .dialogActions {
-      padding: var(--space-3) var(--space-4);
+      padding: var(--space-3) var(--preview-gutter);
       flex-direction: column;
       gap: var(--space-2);
     }
@@ -1420,16 +1433,9 @@
     .suggestions {
       margin-top: var(--space-3);
     }
-    .dialog {
-      padding: var(--space-4);
-    }
     .dialogActions {
       display: grid;
       grid-template-columns: 1fr;
-    }
-    .exclusions,
-    .platformNotice {
-      padding: var(--space-3);
     }
   }
   @media (forced-colors: active) {

@@ -516,7 +516,9 @@ async function webMedia() {
       await waitFeed(page);
       await page.locator('footer button').click();
       await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(page.getByRole('dialog')).toContainText('You kept 1 entry.');
+      await expect(
+        page.getByRole('dialog').locator('dt:text-is("Kept by you") + dd'),
+      ).toHaveText('1');
       completed.preview = true;
       console.log(JSON.stringify({ demoStep: 'final-preview' }));
       await page.waitForTimeout(4000);

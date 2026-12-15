@@ -649,8 +649,9 @@ declare global {
     'markPreview.criteria': { criteria: string; level: string };
     'markPreview.error': Record<never, never>;
     'markPreview.every': Record<never, never>;
-    'markPreview.held': { count: number };
-    'markPreview.kept': { count: number };
+    'markPreview.excluded': Record<never, never>;
+    'markPreview.held': { rules: number };
+    'markPreview.kept': Record<never, never>;
     'markPreview.low': Record<never, never>;
     'markPreview.medium': Record<never, never>;
     'markPreview.nextInstagram': Record<never, never>;
@@ -658,7 +659,6 @@ declare global {
     'markPreview.sourceCount': { count: number; name: string };
     'markPreview.sources': { sources: string };
     'markPreview.title': { count: number };
-    'markPreview.unclear': { count: number };
     'markPreview.unclearIncluded': { count: number };
     'nav.archive': Record<never, never>;
     'nav.delete': Record<never, never>;

@@ -24,7 +24,9 @@ export function MarkPreview({
 }) {
   const t = useT(),
     intl = useIntl(),
-    titleRef = useRef<HTMLHeadingElement>(null);
+    titleRef = useRef<HTMLHeadingElement>(null),
+    bodyRef = useRef<HTMLDivElement>(null);
+  const rules = preview.rules ?? [];
   const pending =
     busy || preview.state === 'loading' || preview.state === 'error';
   return (
@@ -42,8 +44,8 @@ export function MarkPreview({
               {t('markPreview.title', { count: preview.count })}
             </Dialog.Title>
           </div>
-          <div className={styles.previewBody}>
-            <Dialog.Description>
+          <div className={styles.previewBody} ref={bodyRef} key={preview.state}>
+            <Dialog.Description className={styles.previewAccount}>
               {t('markPreview.account', { account: preview.account })}
             </Dialog.Description>
             {preview.state === 'changed' && (
@@ -57,33 +59,12 @@ export function MarkPreview({
             {preview.state === 'error' && (
               <p role="alert">{t('markPreview.error')}</p>
             )}
-            <p>
+            <p className={styles.previewCriteria}>
               {t('markPreview.criteria', {
                 criteria: preview.criteria,
                 level: preview.level,
               })}
             </p>
-            {!!preview.rules?.length && (
-              <ul className={styles.ruleSummary}>
-                {preview.rules.map((rule, index) => (
-                  <li key={index}>{rule}</li>
-                ))}
-              </ul>
-            )}
-            <div className={styles.exclusions}>
-              <div>
-                <p>{t('markPreview.held', { count: preview.held })}</p>
-                <p>{t('markPreview.kept', { count: preview.kept })}</p>
-                <p>
-                  {t(
-                    preview.laterExcluded === false
-                      ? 'markPreview.unclearIncluded'
-                      : 'markPreview.unclear',
-                    { count: preview.unclear },
-                  )}
-                </p>
-              </div>
-            </div>
             <p className={styles.meta}>
               {t('markPreview.sources', {
                 sources: intl.formatList(
@@ -93,18 +74,19 @@ export function MarkPreview({
                 ),
               })}
             </p>
-            <p className={styles.platformNotice}>
-              <Info size={20} aria-hidden="true" />
-              <span>
-                {t(
-                  preview.platform === 'instagram'
-                    ? 'markPreview.nextInstagram'
-                    : 'markPreview.nextX',
-                )}
-              </span>
-            </p>
             <details className={styles.sample}>
-              <summary>
+              <summary
+                onClick={(event) => {
+                  // Keep the actions in place as the sample expands. A new
+                  // preview gets a fresh scroll area and a closed sample.
+                  const body = bodyRef.current;
+                  if (body)
+                    body.style.height = event.currentTarget.closest('details')
+                      ?.open
+                      ? ''
+                      : `${body.getBoundingClientRect().height}px`;
+                }}
+              >
                 {t('bulk.sample', { count: preview.sample.length })}
               </summary>
               <ol>
@@ -123,7 +105,44 @@ export function MarkPreview({
                 ))}
               </ol>
             </details>
+            {preview.laterExcluded === false && (
+              <p>
+                {t('markPreview.unclearIncluded', { count: preview.unclear })}
+              </p>
+            )}
+            <h3 className={styles.exclusionTitle}>
+              {t('markPreview.excluded')}
+            </h3>
+            {rules.length > 0 && (
+              <ul className={styles.ruleSummary}>
+                {rules.map((rule, index) => (
+                  <li key={index}>{rule}</li>
+                ))}
+              </ul>
+            )}
+            <dl className={styles.exclusions}>
+              <dt>{t('markPreview.held', { rules: rules.length })}</dt>
+              <dd>{intl.formatNumber(preview.held)}</dd>
+              <dt>{t('markPreview.kept')}</dt>
+              <dd>{intl.formatNumber(preview.kept)}</dd>
+              {preview.laterExcluded !== false && (
+                <>
+                  <dt>{t('reviewFeed.tab.unclear')}</dt>
+                  <dd>{intl.formatNumber(preview.unclear)}</dd>
+                </>
+              )}
+            </dl>
           </div>
+          <p className={styles.platformNotice} data-preview-notice>
+            <Info size={20} aria-hidden="true" />
+            <span>
+              {t(
+                preview.platform === 'instagram'
+                  ? 'markPreview.nextInstagram'
+                  : 'markPreview.nextX',
+              )}
+            </span>
+          </p>
           <div className={styles.dialogActions} data-preview-actions>
             <button
               disabled={pending || !preview.count}
